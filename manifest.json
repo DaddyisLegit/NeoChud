@@ -1,0 +1,11 @@
+{
+  "id": "ryoku-neovim-ide",
+  "name": "Ryoku Neovim IDE",
+  "version": "1.0.0",
+  "description": "A modern VS Code-style IDE experience for Ryoku powered by Neovim",
+  "author": "Dhanvin",
+  "license": "MIT",
+  "icon": "ui/icons/ide.svg",
+  "executable": "backend/launch.sh",
+  "settings": "ui/settings.qml"
+}
