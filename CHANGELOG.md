@@ -8,6 +8,12 @@ All notable changes to **NeoChud** are documented in this file.
 - Installer no longer stops early when an `nvim` link already exists
 - Desktop overrides are now opt-in instead of on by default
 
+## 1.3.2 - 2026-12-30
+
+### Fixed
+- Installer no longer stops early when an `nvim` link already exists
+- Desktop overrides are now opt-in instead of on by default
+
 ## [1.3.1] - 2026-12-29
 
 ### Fixed
