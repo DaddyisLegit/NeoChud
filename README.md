@@ -111,7 +111,7 @@
 ### 2. GitHub Installation (Recommended)
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/Linux_Stuff.git ~/Apps/NeoChud
+git clone https://github.com/DaddyisLegit/NeoChud.git ~/Apps/NeoChud
 cd ~/Apps/NeoChud
 ./install.sh --with-nvim-shim
 ```
@@ -132,7 +132,7 @@ Add to `~/.config/nvim/lua/plugins/neochud.lua`:
 ```lua
 return {
   {
-    "YOUR_USERNAME/Linux_Stuff", -- or `dir = "/path/to/NeoChud"`
+    "DaddyisLegit/NeoChud", -- or `dir = "/path/to/NeoChud"`
     name = "neochud",
     lazy = false,
     opts = {
