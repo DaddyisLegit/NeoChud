@@ -1,6 +1,5 @@
 ![NeoChud](assets/cover.png)
 
-![NeoChud](assets/cover.png)
 
 # NeoChud
 
