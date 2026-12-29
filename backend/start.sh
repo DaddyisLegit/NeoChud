@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-SOCKET_PATH="/tmp/ryoku-neovim-ide.sock"
-rm -f "$SOCKET_PATH"
-mkdir -p "$(dirname "$SOCKET_PATH")"
-nvim --headless --embed --listen "$SOCKET_PATH" -u /home/dhanvin/.config/ryoku/plugins/ryoku-neovim-ide/src/backend/init.nvim &
-while true; do sleep 60; done
+# Backwards-compatible wrapper to start the headless Neovim backend socket server.
+set -euo pipefail
+
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+exec "$SCRIPT_DIR/launch.sh" --headless "$@"

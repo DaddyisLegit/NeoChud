@@ -1,0 +1,9 @@
+.claude/scheduled_tasks.lock
+.claude/settings.local.json
+__pycache__/
+*.py[cod]
+*.swp
+*.swo
+*.sock
+.ryoku-ide-state/
+nvim.log

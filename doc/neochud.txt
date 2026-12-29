@@ -1,0 +1,80 @@
+*neochud.txt*  NeoChud — Neovim IDE skin for Ryoku Linux
+
+==============================================================================
+CONTENTS                                                    *neochud-contents*
+
+  1. Overview ................... |neochud-overview|
+  2. Installation ............... |neochud-install|
+  3. Configuration .............. |neochud-config|
+  4. Commands ................... |neochud-commands|
+  5. Features ................... |neochud-features|
+
+==============================================================================
+1. OVERVIEW                                                 *neochud-overview*
+
+NeoChud wraps a real Neovim engine in a Quickshell QML interface natively
+integrated with Ryoku Linux. It automatically mirrors your active Ryoku system
+theme (dark/light, wallpaper-follow, named themes, and live previews), connects
+with RyoFiles, provides VS Code-style autocomplete and file management, Focus
+Mode, Command Snippets, and Antigravity / Claude Code launchers.
+
+==============================================================================
+2. INSTALLATION                                              *neochud-install*
+
+From a local checkout on Ryoku Linux: >bash
+  ./install.sh --with-nvim-shim
+<
+
+Or via lazy.nvim (`~/.config/nvim/lua/plugins/neochud.lua`): >lua
+  return {
+    {
+      "YOUR_USERNAME/Linux_Stuff",
+      name = "neochud",
+      lazy = false,
+      opts = {
+        auto_launch = false,
+        apply_theme = true,
+        use_user_config = true,
+      },
+    },
+  }
+<
+
+Run `:checkhealth ryoku_ide` to verify dependencies.
+
+==============================================================================
+3. CONFIGURATION                                              *neochud-config*
+
+All defaults live in `lua/ryoku_ide/config.lua`. Override any option via
+`require("ryoku_ide").setup({ ... })` or `vim.g.neochud_config = { ... }`.
+
+==============================================================================
+4. COMMANDS                                                 *neochud-commands*
+
+  :NeoChud [path]         Attach the NeoChud GUI skin to this session
+  :NeoChudStop            Detach the running NeoChud window
+  :NeoChudStatus          Show mode, file, filetype, and cursor
+  :NeoChudState           Print JSON state snapshot
+  :NeoChudReloadTheme     Reload Ryoku system theme palette
+  :NeoChudOpen {file}     Open a file in the current window
+  :NeoChudReveal [path]   Reveal directory or file in RyoFiles
+
+Backward-compatible aliases `:RyokuIDE`, `:RyokuIDEStop`, `:RyokuModeStatus`,
+`:RyokuState`, `:RyokuReloadTheme`, and `:RyokuOpen` remain available.
+
+==============================================================================
+5. FEATURES                                                 *neochud-features*
+
+  - Autocomplete: Ctrl+Space (auto-triggers in Insert mode). Tab/Enter accept.
+  - Focus Mode:   Ctrl+Shift+Z or F11 hides all IDE chrome.
+  - Navigation:   Ctrl+Shift+P palette, Ctrl+Shift+F find in files, Ctrl+G line,
+                  Alt+Left/Right jump back/forward, breadcrumbs strip.
+  - Dev Tools:    Ctrl+Shift+R run active file; Dev menu for UI frontend preview,
+                  Vercel dev/preview deploy, test runner, and formatter.
+  - File Ops:     Ctrl+N new file, hover Rename/Delete, right-click menu.
+  - RyoFiles:     Tools -> Open in RyoFiles, or Explorer context menu.
+  - AI Agents:    Ctrl+Shift+A opens Antigravity & Claude Code launcher.
+  - Snippets:     Ctrl+Shift+S opens persistent code & command snippets.
+  - Keybinds:     Ctrl+Shift+K opens searchable cheat-sheet.
+
+vim:tw=78:ts=8:ft=help:norl:

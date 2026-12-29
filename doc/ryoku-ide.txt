@@ -1,0 +1,6 @@
+*ryoku-ide.txt*  Legacy help redirect — see |neochud.txt|
+
+NeoChud is the official name of Ryoku Neovim IDE.
+Please see `:help neochud` (|neochud-contents|) for full documentation.
+
+vim:tw=78:ts=8:ft=help:norl:

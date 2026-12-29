@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Ryoku Neovim IDE - Smart `nvim` shim
+# Opens the Ryoku Quickshell Neovim IDE skin in graphical sessions while
+# transparently falling back to real terminal Neovim for headless, piped,
+# SSH, non-graphical, git-commit, or `--tui` invocations.
+
+set -euo pipefail
+
+# Resolve real plugin directory even when invoked via symlink (~/.local/bin/nvim)
+SELF_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+PLUGIN_ROOT="$(cd "$(dirname "$SELF_PATH")/.." && pwd)"
+
+# Locate the real nvim binary without ever resolving back to this shim
+find_real_nvim() {
+    if [[ -n "${RYOKU_REAL_NVIM:-}" && -x "${RYOKU_REAL_NVIM}" ]]; then
+        printf '%s\n' "$RYOKU_REAL_NVIM"
+        return 0
+    fi
+    local dir candidate resolved
+    IFS=':' read -ra path_dirs <<< "$PATH"
+    for dir in "${path_dirs[@]}"; do
+        [[ -z "$dir" ]] && continue
+        candidate="$dir/nvim"
+        if [[ -x "$candidate" && ! -d "$candidate" ]]; then
+            resolved="$(readlink -f "$candidate" 2>/dev/null || printf '%s' "$candidate")"
+            if [[ "$resolved" != "$SELF_PATH" ]]; then
+                printf '%s\n' "$candidate"
+                return 0
+            fi
+        fi
+    done
+    if [[ -x /usr/bin/nvim ]]; then
+        printf '%s\n' "/usr/bin/nvim"
+        return 0
+    fi
+    return 1
+}
+
+REAL_NVIM="$(find_real_nvim)" || {
+    echo "Error: could not locate the real nvim binary." >&2
+    exit 127
+}
+export RYOKU_REAL_NVIM="$REAL_NVIM"
+
+# Inspect args for explicit --tui or flags requiring standard terminal/headless nvim
+FORCE_TUI=0
+PASSTHROUGH=0
+FORWARDED_ARGS=()
+
+for arg in "$@"; do
+    if [[ "$arg" == "--tui" ]]; then
+        FORCE_TUI=1
+        continue
+    fi
+    FORWARDED_ARGS+=("$arg")
+    case "$arg" in
+        --headless|--embed|--version|-v|--help|-h|--clean|--server|--remote*|-es|-Es|-l|-V|-V*)
+            PASSTHROUGH=1
+            ;;
+        *COMMIT_EDITMSG|*MERGE_MSG|*TAG_EDITMSG|*SQUASH_MSG|*git-rebase-todo|*ADD_EDIT.patch)
+            PASSTHROUGH=1
+            ;;
+    esac
+done
+
+# Fall back to real nvim when requested, non-graphical, piped, or missing GUI deps
+if [[ "$FORCE_TUI" -eq 1 || "$PASSTHROUGH" -eq 1 || "${NEOCHUD_DISABLE:-0}" == "1" || "${RYOKU_IDE_DISABLE:-0}" == "1" ]]; then
+    exec "$REAL_NVIM" "${FORWARDED_ARGS[@]}"
+fi
+
+if [[ -z "${WAYLAND_DISPLAY:-}" && -z "${DISPLAY:-}" ]]; then
+    exec "$REAL_NVIM" "${FORWARDED_ARGS[@]}"
+fi
+
+if [[ ! -t 0 || ! -t 1 ]]; then
+    exec "$REAL_NVIM" "${FORWARDED_ARGS[@]}"
+fi
+
+if ! command -v quickshell >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    exec "$REAL_NVIM" "${FORWARDED_ARGS[@]}"
+fi
+
+if ! python3 -c "import msgpack" >/dev/null 2>&1; then
+    exec "$REAL_NVIM" "${FORWARDED_ARGS[@]}"
+fi
+
+# Detect if launched via a terminal wrapper such as:
+#   - `kitty -e nvim` (ryoku-nvim.desktop)
+#   - `kitty -- nvim` (ryoku-app terminal -- nvim from org.neovim.nvim.desktop)
+#   - `kitty nvim` / ghostty / foot / alacritty / wezterm equivalents
+# Normal interactive shells inside a terminal have a bare terminal cmdline (no `nvim`),
+# so they are NOT matched.
+launched_from_term_exec() {
+    local check_pid="$PPID"
+    local comm="" cmdline="" hop=0
+    for hop in 1 2; do
+        [[ -z "$check_pid" || "$check_pid" -le 1 ]] && break
+        if [[ -r "/proc/$check_pid/comm" ]]; then
+            comm="$(tr -d '\n' < "/proc/$check_pid/comm" 2>/dev/null || true)"
+        else
+            break
+        fi
+        if [[ -r "/proc/$check_pid/cmdline" ]]; then
+            cmdline="$(tr '\0' ' ' < "/proc/$check_pid/cmdline" 2>/dev/null || true)"
+        else
+            cmdline=""
+        fi
+        case "$comm" in
+            kitty|ghostty|foot|alacritty|wezterm-gui|wezterm)
+                case "$cmdline" in
+                    *" -e "*|*" -- "*|*nvim*)
+                        return 0
+                        ;;
+                esac
+                return 1
+                ;;
+            ryoku-app)
+                case "$cmdline" in
+                    *terminal*)
+                        return 0
+                        ;;
+                esac
+                ;;
+        esac
+        if [[ -r "/proc/$check_pid/stat" ]]; then
+            check_pid="$(awk '{print $4}' "/proc/$check_pid/stat" 2>/dev/null || true)"
+        else
+            break
+        fi
+    done
+    return 1
+}
+
+# Launch Ryoku IDE skin wrapping real Neovim (honouring user's ~/.config/nvim)
+export RYOKU_IDE_USE_USER_CONFIG="${RYOKU_IDE_USE_USER_CONFIG:-1}"
+LAUNCH_ARGS=(--use-user-config)
+if [[ "${#FORWARDED_ARGS[@]}" -eq 0 ]]; then
+    LAUNCH_ARGS+=("$PWD")
+elif [[ "${#FORWARDED_ARGS[@]}" -eq 1 && ( -d "${FORWARDED_ARGS[0]}" || -f "${FORWARDED_ARGS[0]}" ) ]]; then
+    LAUNCH_ARGS+=("${FORWARDED_ARGS[0]}")
+else
+    LAUNCH_ARGS+=("$PWD" -- "${FORWARDED_ARGS[@]}")
+fi
+
+if launched_from_term_exec; then
+    setsid -f "$PLUGIN_ROOT/backend/launch.sh" "${LAUNCH_ARGS[@]}" </dev/null >/dev/null 2>&1
+    exit 0
+fi
+
+exec "$PLUGIN_ROOT/backend/launch.sh" "${LAUNCH_ARGS[@]}"
