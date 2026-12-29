@@ -1,3 +1,7 @@
+![NeoChud](assets/cover.png)
+
+![NeoChud](assets/cover.png)
+
 # NeoChud
 
 **NeoChud** is a custom, distributable **Neovim IDE skin** built specifically for **Ryoku Linux**. It pairs a real Neovim engine (preserving your native `~/.config/nvim`, LazyVim plugins, and LSPs) with a fast **Quickshell QML** interface that automatically mirrors your Ryoku desktop theme.
