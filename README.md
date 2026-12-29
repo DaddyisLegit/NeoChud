@@ -113,17 +113,21 @@
 ```bash
 git clone https://github.com/DaddyisLegit/NeoChud.git ~/Apps/NeoChud
 cd ~/Apps/NeoChud
-./install.sh --with-nvim-shim
+./install.sh
 ```
 
-What `install.sh --with-nvim-shim` does:
+By default, `./install.sh` is non-destructive and leaves your existing `nvim` command and Neovim desktop entries untouched:
 1. Checks required & optional dependencies.
 2. Installs the LazyVim plugin spec to `~/.config/nvim/lua/plugins/neochud.lua`.
 3. Links `~/.local/bin/neochud` → `backend/launch.sh`.
-4. Links `~/.local/bin/nvim` → `bin/ryoku-nvim` so running `nvim` opens NeoChud in graphical sessions.
-5. Installs `neochud.desktop` and overrides `ryoku-nvim.desktop` & `org.neovim.nvim.desktop` with `Terminal=false` so opening Neovim from Ryoku's launcher never spawns an extra Kitty window.
+4. Installs NeoChud's own launcher entry at `~/.local/share/applications/neochud.desktop`.
 
-Use `--dry-run` to preview changes first, `--no-desktop` to skip desktop entries, or `--auto-launch` to auto-attach on `VimEnter`.
+Optional opt-in flags:
+- `--with-nvim-shim` — links `~/.local/bin/nvim` → `bin/ryoku-nvim` so running `nvim` opens NeoChud in graphical sessions (if an `nvim` link already exists, it warns, keeps it, and finishes installing; pass `--force` to replace it).
+- `--override-nvim-desktop` — also overrides `ryoku-nvim.desktop` and `org.neovim.nvim.desktop` with `Terminal=false` so opening Neovim from Ryoku's launcher opens NeoChud without an extra Kitty window.
+- `--auto-launch` — sets `auto_launch = true` in the generated LazyVim spec.
+- `--no-desktop` — skips installing desktop entries.
+- `--dry-run` — previews actions without writing any files.
 
 ### 3. Manual `lazy.nvim` Installation (No Shim)
 

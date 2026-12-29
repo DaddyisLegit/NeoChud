@@ -337,6 +337,67 @@ class TestThemePluginAndInstaller(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("PLUG_OK", r.stdout + r.stderr)
 
+    def test_install_default_leaves_nvim_and_desktops_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as td_str:
+            home = Path(td_str)
+            env = os.environ.copy()
+            env["HOME"] = str(home)
+            env["XDG_CONFIG_HOME"] = str(home / ".config")
+            env["XDG_DATA_HOME"] = str(home / ".local/share")
+            env["XDG_STATE_HOME"] = str(home / ".local/state")
+            r_in = subprocess.run([str(ROOT / "install.sh")], capture_output=True, text=True, env=env)
+            self.assertEqual(r_in.returncode, 0, r_in.stderr)
+            self.assertTrue((home / ".local/bin/neochud").is_symlink())
+            self.assertTrue((home / ".config/nvim/lua/plugins/neochud.lua").is_file())
+            self.assertTrue((home / ".local/share/applications/neochud.desktop").is_file())
+            # Must NOT touch `nvim` shim or Neovim desktop entries by default
+            self.assertFalse((home / ".local/bin/nvim").exists())
+            self.assertFalse((home / ".local/share/applications/ryoku-nvim.desktop").exists())
+            self.assertFalse((home / ".local/share/applications/org.neovim.nvim.desktop").exists())
+            r_un = subprocess.run([str(ROOT / "uninstall.sh")], capture_output=True, text=True, env=env)
+            self.assertEqual(r_un.returncode, 0, r_un.stderr)
+            self.assertFalse((home / ".local/bin/neochud").exists())
+            self.assertFalse((home / ".local/share/applications/neochud.desktop").exists())
+
+    def test_install_existing_nvim_link_warns_and_completes(self) -> None:
+        with tempfile.TemporaryDirectory() as td_str:
+            home = Path(td_str)
+            bin_dir = home / ".local/bin"
+            bin_dir.mkdir(parents=True)
+            other = home / "other-nvim"
+            other.write_text("#!/bin/sh\necho OTHER\n")
+            other.chmod(0o755)
+            nvim_link = bin_dir / "nvim"
+            nvim_link.symlink_to(other)
+
+            env = os.environ.copy()
+            env["HOME"] = str(home)
+            env["XDG_CONFIG_HOME"] = str(home / ".config")
+            env["XDG_DATA_HOME"] = str(home / ".local/share")
+            env["XDG_STATE_HOME"] = str(home / ".local/state")
+
+            # Without --force: must NOT abort early, must keep existing link, must finish desktop install
+            r_in = subprocess.run([str(ROOT / "install.sh"), "--with-nvim-shim"], capture_output=True, text=True, env=env)
+            self.assertEqual(r_in.returncode, 0, r_in.stderr)
+            self.assertIn("keeping existing", r_in.stderr)
+            self.assertEqual(os.readlink(nvim_link), str(other))
+            self.assertTrue((home / ".local/bin/neochud").is_symlink())
+            self.assertTrue((home / ".local/share/applications/neochud.desktop").is_file())
+            self.assertIn("NeoChud installed!", r_in.stdout)
+
+            # Broken symlink without --force must also warn and succeed
+            nvim_link.unlink()
+            nvim_link.symlink_to(home / "does-not-exist")
+            r_brk = subprocess.run([str(ROOT / "install.sh"), "--with-nvim-shim"], capture_output=True, text=True, env=env)
+            self.assertEqual(r_brk.returncode, 0, r_brk.stderr)
+            self.assertIn("keeping existing", r_brk.stderr)
+            self.assertEqual(os.readlink(nvim_link), str(home / "does-not-exist"))
+
+            # With --force: replaces existing link cleanly
+            r_force = subprocess.run([str(ROOT / "install.sh"), "--with-nvim-shim", "--force"], capture_output=True, text=True, env=env)
+            self.assertEqual(r_force.returncode, 0, r_force.stderr)
+            self.assertEqual(Path(nvim_link).resolve(), (ROOT / "bin/ryoku-nvim").resolve())
+
     def test_install_shim_desktop_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as td_str:
             home = Path(td_str)
@@ -345,7 +406,10 @@ class TestThemePluginAndInstaller(unittest.TestCase):
             env["XDG_CONFIG_HOME"] = str(home / ".config")
             env["XDG_DATA_HOME"] = str(home / ".local/share")
             env["XDG_STATE_HOME"] = str(home / ".local/state")
-            r_in = subprocess.run([str(ROOT / "install.sh"), "--with-nvim-shim"], capture_output=True, text=True, env=env)
+            r_in = subprocess.run(
+                [str(ROOT / "install.sh"), "--with-nvim-shim", "--override-nvim-desktop"],
+                capture_output=True, text=True, env=env,
+            )
             self.assertEqual(r_in.returncode, 0, r_in.stderr)
             self.assertTrue((home / ".local/bin/neochud").is_symlink())
             self.assertTrue((home / ".local/bin/nvim").is_symlink())

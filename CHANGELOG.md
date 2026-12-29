@@ -2,11 +2,22 @@
 
 All notable changes to **NeoChud** are documented in this file.
 
+## 1.3.2 - 2026-12-30
+
+### Fixed
+- Installer no longer stops early when an `nvim` link already exists
+- Desktop overrides are now opt-in instead of on by default
+
 ## [1.3.1] - 2026-12-29
 
 ### Fixed
+- Installer no longer aborts early when `~/.local/bin/nvim` already exists during `--with-nvim-shim`; it warns, preserves the existing link unless `--force` is passed, and completes the installation.
+- Replaced `eval` in `install.sh` with safe direct argument execution (`run_cmd`) and symlink-safe `PLUGIN_ROOT` resolution.
 - Resolved symlinks via `readlink -f` in `backend/launch.sh` and `backend/start.sh` so running `~/.local/bin/neochud` locates `ui/main.qml` reliably from any working directory.
 - Tightened editor character spacing in `ui/EditorCanvas.qml` by using exact fractional monospace advance (`fm.advanceWidth("0123456789") / 10.0`) and native ASCII run rendering.
+
+### Changed
+- Made overriding `ryoku-nvim.desktop` and `org.neovim.nvim.desktop` strictly opt-in via `--override-nvim-desktop`; default `./install.sh` only installs NeoChud's own `neochud.desktop` entry.
 
 ### Added
 - Switched default editor font to classic terminal/Neovim `monospace` with live font presets (`monospace`, `DejaVu Sans Mono`, `Noto Sans Mono`, `JetBrainsMono Nerd Font Mono`, `FiraCode Nerd Font Mono`, `Hack Nerd Font Mono`).

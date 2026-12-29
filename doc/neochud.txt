@@ -22,7 +22,9 @@ Mode, Command Snippets, and Antigravity / Claude Code launchers.
 2. INSTALLATION                                              *neochud-install*
 
 From a local checkout on Ryoku Linux: >bash
-  ./install.sh --with-nvim-shim
+  ./install.sh
+  # Optional opt-in overrides:
+  ./install.sh --with-nvim-shim --override-nvim-desktop
 <
 
 Or via lazy.nvim (`~/.config/nvim/lua/plugins/neochud.lua`): >lua
