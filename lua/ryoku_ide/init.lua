@@ -72,6 +72,8 @@ local function apply_standalone_options()
   local opts = vim.opt
   opts.number = ed.number
   opts.relativenumber = ed.relativenumber
+  -- Explicitly ensure number is enabled when relativenumber is set
+  if ed.relativenumber then opts.number = true end
   opts.termguicolors = true
   opts.signcolumn = "yes"
   opts.cursorline = ed.cursorline
@@ -240,6 +242,9 @@ function M.setup(opts)
   if cfg.lsp and cfg.lsp.auto_enable then
     require("ryoku_ide.lsp").setup()
   end
+  if cfg.dap and cfg.dap.enabled then
+    require("ryoku_ide.dap").setup()
+  end
 
   if not M._setup_done then
     M._setup_done = true
@@ -267,6 +272,7 @@ if is_standalone_entry() then
   require("ryoku_ide.keymaps").setup()
   require("ryoku_ide.complete").setup()
   require("ryoku_ide.lsp").setup()
+  require("ryoku_ide.dap").setup()
 
   if vim.fn.argc() == 0 and vim.env.RYOKU_IDE_FILE and vim.env.RYOKU_IDE_FILE ~= "" then
     local target = vim.env.RYOKU_IDE_FILE

@@ -56,6 +56,7 @@ All defaults live in `lua/ryoku_ide/config.lua`. Override any option via
   :NeoChud [path]         Attach the NeoChud GUI skin to this session
   :NeoChudStop            Detach the running NeoChud window
   :NeoChudStatus          Show mode, file, filetype, and cursor
+  :NeoChudDiagnostics     Print JSON diagnostics across all buffers
   :NeoChudState           Print JSON state snapshot
   :NeoChudReloadTheme     Reload Ryoku system theme palette
   :NeoChudOpen {file}     Open a file in the current window
@@ -69,8 +70,17 @@ Backward-compatible aliases `:RyokuIDE`, `:RyokuIDEStop`, `:RyokuModeStatus`,
 
   - Autocomplete: Ctrl+Space (auto-triggers in Insert mode). Tab/Enter accept.
   - Focus Mode:   Ctrl+Shift+Z or F11 hides all IDE chrome.
-  - Navigation:   Ctrl+Shift+P palette, Ctrl+Shift+F find in files, Ctrl+G line,
+  - Navigation:   Ctrl+Shift+P palette, Ctrl+Shift+F find in files,
+                  Ctrl+Shift+H find & replace with preview, Ctrl+G line,
                   Alt+Left/Right jump back/forward, breadcrumbs strip.
+  - LSP & Debug:  F12 definition, Shift+F12 references, K hover, F2 rename,
+                  F9 toggle breakpoint (optional nvim-dap), right-click menu.
+  - Bottom Drawer: Ctrl+Shift+M Problems (with AI Explain), Ctrl+` docked PTY
+                  Terminal with clickable file:line errors, Debug, Tests.
+  - Git & Splits: Sidebar Git tab (diff, stage, unstage, commit, confirmed
+                  push); TabBar buttons for vertical/horizontal/equal/close splits.
+  - Help & Setup: Status bar Vim-mode hints, session restore, Format on Save
+                  toggle in Settings, and Python/C++/Kotlin project templates.
   - Dev Tools:    Ctrl+Shift+R run active file; Dev menu for UI frontend preview,
                   Vercel dev/preview deploy, test runner, and formatter.
   - File Ops:     Ctrl+N new file, hover Rename/Delete, right-click menu.

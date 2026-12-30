@@ -2,13 +2,29 @@
 
 All notable changes to **NeoChud** are documented in this file.
 
-## 1.3.2 - 2026-12-30
+## [1.4.0] - 2026-12-30
+
+### Added
+- **Problems panel** (`Ctrl+Shift+M`, `ui/BottomDrawer.qml`, `:NeoChudDiagnostics`): all-buffer diagnostics sorted by severity with filters, click-to-jump navigation, and explicit **Explain** button routing to AI Agents.
+- **LSP navigation** (`F12`, `Shift+F12`, `K`, `F2`, right-click menu, `ui/LspOverlay.qml`, `lua/ryoku_ide/lsp.lua`): Go to Definition, Find References, Hover Docs, and Rename Symbol with graceful fallbacks when no LSP server is attached.
+- **Git panel** (`ui/GitPanel.qml`, `ui/DiffOverlay.qml`, `backend/ide_services.py`): status lists, color-coded unified diffs (including untracked files), stage/unstage (including unborn branches), commit, and confirmation-gated non-force push.
+- **Session restore** (`$XDG_STATE_HOME/neochud/sessions.json`): persists open buffers, active file, and cursor positions per workspace (toggleable via `sessionRestore` in Settings).
+- **Docked terminal panel** (``Ctrl+` ``): stdlib-PTY shell in `BottomDrawer.qml` with ANSI stripping, `Ctrl+C`, Clear/Restart, and clickable `file:line(:col)` error paths.
+- **Split editor**: vertical, horizontal, equalize, and close split controls in TabBar, editor right-click menu, and Command Palette.
+- **Find & Replace across files** (`Ctrl+Shift+H`, `ui/SearchOverlay.qml`): case-sensitive, whole-word, and regex modes, live before/after previews, per-match selection checkboxes, and confirmation dialog before modifying files.
+- **Format on save toggle** (`formatOnSave`, default `false`) in Settings wired to the `save_file` RPC handler.
+- **Optional Debugger (`nvim-dap`)** (`F9`, `lua/ryoku_ide/dap.lua`): breakpoints, stepping, and variable inspection in the Debug drawer with graceful install hint when absent.
+- **Test Explorer**: discovers and runs Python (`unittest`/`pytest`) and Go (`go test -json`) suites with per-test pass/fail/skip results and click-to-jump.
+- **Beginner help & project templates** (`ui/TemplatesOverlay.qml`): toggleable Vim-mode hint bar in the status bar, on-demand AI error explanations, and Python, C++, and Kotlin starter project templates.
 
 ### Fixed
-- Installer no longer stops early when an `nvim` link already exists
-- Desktop overrides are now opt-in instead of on by default
+- Handled unborn Git branches (before the first commit) using `git branch --show-current` and `git rm --cached` for unstaging.
+- Fixed missing `QtQuick.Layouts` import in `ui/EditorCanvas.qml`, `anchors.margins` inside a `ColumnLayout` in `ui/BottomDrawer.qml`, and `parent.parent.allChanges` binding in `ui/GitPanel.qml`.
+- Guarded `DiffOverlay` against double-prefixing absolute file paths, closed leaked PTY file descriptors on error, and protected `save_file` against stale `_last_file_path`.
+- Added strict project name validation in `create_project_template()` and `pcall` guard around `vim.lsp.util.convert_input_to_markdown_lines`.
+- Removed duplicate `1.3.2` heading in `CHANGELOG.md`.
 
-## 1.3.2 - 2026-12-30
+## [1.3.2] - 2026-12-30
 
 ### Fixed
 - Installer no longer stops early when an `nvim` link already exists

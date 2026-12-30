@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 
 // Real Neovim ext_linegrid renderer + full keyboard and mouse input forwarder.
 // Receives frame objects from backend/nvim_bridge.py and sends nvim_input /
@@ -425,6 +426,17 @@ FocusScope {
         onPressed: function(mouse) {
             root.forceActiveFocus();
             if (!root.connected) return;
+            if (mouse.button === Qt.RightButton) {
+                var pR = gridPos(mouse.x, mouse.y);
+                // Move Neovim cursor to click location before opening LSP menu
+                root.sendCommand({ type: "mouse", button: "left", action: "press", row: pR.row, col: pR.col });
+                root.sendCommand({ type: "mouse", button: "left", action: "release", row: pR.row, col: pR.col });
+                editorCtxMenu.x = Math.min(root.width - editorCtxMenu.width - 6, Math.max(6, mouse.x));
+                editorCtxMenu.y = Math.min(root.height - editorCtxMenu.height - 6, Math.max(6, mouse.y));
+                editorCtxMenu.visible = true;
+                return;
+            }
+            editorCtxMenu.visible = false;
             var p = gridPos(mouse.x, mouse.y);
             root.sendCommand({
                 type: "mouse",
@@ -474,6 +486,88 @@ FocusScope {
     }
 
     onActiveFocusChanged: canvas.requestPaint()
+
+    // Dismiss right-click menu on outside click
+    MouseArea {
+        anchors.fill: parent
+        visible: editorCtxMenu.visible
+        z: 39
+        onClicked: editorCtxMenu.visible = false
+    }
+
+    // Editor right-click menu: LSP Navigation, Splits, Format, Reveal
+    Rectangle {
+        id: editorCtxMenu
+        visible: false
+        width: 210
+        height: ctxCol.implicitHeight + 10
+        radius: root.theme.radiusCard
+        color: root.theme.card
+        border.width: 1
+        border.color: root.theme.line
+        z: 40
+
+        Column {
+            id: ctxCol
+            anchors.fill: parent
+            anchors.margins: 5
+            spacing: 2
+
+            Repeater {
+                model: [
+                    { id: "lspDefinition", label: "Go to Definition",  key: "F12" },
+                    { id: "lspReferences", label: "Find References",   key: "Shift+F12" },
+                    { id: "lspHover",      label: "Hover Docs",        key: "K" },
+                    { id: "lspRename",     label: "Rename Symbol...",  key: "F2" },
+                    { id: "sep1",          sep: true },
+                    { id: "formatFile",    label: "Format File",       key: "" },
+                    { id: "vsplit",        label: "Split Right",       key: "" },
+                    { id: "split",         label: "Split Down",        key: "" },
+                    { id: "toggleBreakpoint", label: "Toggle Breakpoint", key: "F9" }
+                ]
+                delegate: Item {
+                    required property var modelData
+                    width: ctxCol.width
+                    height: modelData.sep ? 7 : 25
+
+                    Rectangle {
+                        visible: Boolean(modelData.sep)
+                        anchors.centerIn: parent
+                        width: parent.width - 8; height: 1; color: root.theme.lineSoft
+                    }
+
+                    Rectangle {
+                        visible: !modelData.sep
+                        anchors.fill: parent
+                        radius: root.theme.radiusControl
+                        color: cmHov.containsMouse ? root.theme.hover : "transparent"
+
+                        RowLayout {
+                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 8; spacing: 8
+                            Text {
+                                Layout.fillWidth: true; text: modelData.label || ""
+                                color: cmHov.containsMouse ? root.theme.fg : root.theme.fg2
+                                font.family: root.theme.uiFont; font.pixelSize: 11
+                            }
+                            Text {
+                                visible: Boolean(modelData.key); text: modelData.key || ""
+                                color: root.theme.fg3; font.family: root.theme.monoFont; font.pixelSize: 9
+                            }
+                        }
+
+                        MouseArea {
+                            id: cmHov; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                var sid = modelData.id;
+                                editorCtxMenu.visible = false;
+                                root.shortcutTriggered(sid);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     Keys.onPressed: function(event) {
         var ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
@@ -546,6 +640,41 @@ FocusScope {
         }
         if (ctrl && shift && event.key === Qt.Key_R) {
             shortcutTriggered("runProgram");
+            event.accepted = true;
+            return;
+        }
+        if (ctrl && shift && event.key === Qt.Key_H) {
+            shortcutTriggered("replaceInFiles");
+            event.accepted = true;
+            return;
+        }
+        if (ctrl && shift && event.key === Qt.Key_M) {
+            shortcutTriggered("toggleProblems");
+            event.accepted = true;
+            return;
+        }
+        if (ctrl && event.key === Qt.Key_QuoteLeft) {
+            shortcutTriggered("toggleTerminal");
+            event.accepted = true;
+            return;
+        }
+        if (event.key === Qt.Key_F12) {
+            shortcutTriggered(shift ? "lspReferences" : "lspDefinition");
+            event.accepted = true;
+            return;
+        }
+        if (event.key === Qt.Key_F2) {
+            shortcutTriggered("lspRename");
+            event.accepted = true;
+            return;
+        }
+        if (event.key === Qt.Key_F9) {
+            shortcutTriggered("toggleBreakpoint");
+            event.accepted = true;
+            return;
+        }
+        if (ctrl && !shift && event.key === Qt.Key_S) {
+            shortcutTriggered("saveFile");
             event.accepted = true;
             return;
         }

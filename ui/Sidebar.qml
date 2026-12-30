@@ -10,7 +10,8 @@ Rectangle {
     property string workspaceName: "Workspace"
     property string workspaceRoot: ""
     property string activeFilePath: ""
-    property string activeTab: "explorer" // "explorer" | "outline"
+    property string activeTab: "explorer" // "explorer" | "outline" | "git"
+    property var gitData: ({ isRepo: false, branch: "", ahead: 0, behind: 0, staged: [], unstaged: [], untracked: [], error: "" })
 
     property var dirCache: ({})
     property var expandedDirs: ({})
@@ -36,6 +37,12 @@ Rectangle {
     signal copyPath(string path)
     signal revealInRyoFiles(string path)
     signal refreshTree()
+    signal gitRefresh()
+    signal gitStage(string path)
+    signal gitUnstage(string path)
+    signal gitDiff(string path, bool staged)
+    signal gitCommit(string message)
+    signal gitPush()
 
     color: theme.ground
 
@@ -255,7 +262,8 @@ Rectangle {
                 Repeater {
                     model: [
                         { id: "explorer", label: "Explorer" },
-                        { id: "outline",  label: "Outline" }
+                        { id: "outline",  label: "Outline" },
+                        { id: "git",      label: "Git" }
                     ]
 
                     delegate: Rectangle {
@@ -279,7 +287,10 @@ Rectangle {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.activeTab = modelData.id
+                            onClicked: {
+                                root.activeTab = modelData.id;
+                                if (modelData.id === "git") root.gitRefresh();
+                            }
                         }
                     }
                 }
@@ -640,6 +651,21 @@ Rectangle {
                     }
                 }
             }
+        }
+        // GIT PANEL
+        GitPanel {
+            visible: root.activeTab === "git"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            theme: root.theme
+            gitData: root.gitData
+            onRefreshGit: root.gitRefresh()
+            onStagePath: p => root.gitStage(p)
+            onUnstagePath: p => root.gitUnstage(p)
+            onViewDiff: (p, staged) => root.gitDiff(p, staged)
+            onCommitChanges: msg => root.gitCommit(msg)
+            onRequestPush: root.gitPush()
+            onOpenFile: p => root.openFile(p)
         }
     }
 

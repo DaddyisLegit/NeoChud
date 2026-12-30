@@ -270,39 +270,45 @@ Rectangle {
 
     // Anchored dropdown menu for Files / Tools
     readonly property var filesItems: [
-        { id: "newFile",      label: "New File...",       shortcut: "Ctrl+N" },
-        { id: "newFolder",    label: "New Folder...",     shortcut: "" },
-        { id: "quickOpen",    label: "Open File...",      shortcut: "Ctrl+P" },
+        { id: "newFile",      label: "New File...",           shortcut: "Ctrl+N" },
+        { id: "newFolder",    label: "New Folder...",         shortcut: "" },
+        { id: "newTemplate",  label: "New Project Template...", shortcut: "" },
+        { id: "quickOpen",    label: "Open File...",          shortcut: "Ctrl+P" },
         { id: "sep1",         sep: true },
-        { id: "save",         label: "Save",              shortcut: "Ctrl+S" },
-        { id: "saveAs",       label: "Save As...",        shortcut: "" },
-        { id: "saveAll",      label: "Save All",          shortcut: ":wa" },
+        { id: "save",         label: "Save",                  shortcut: "Ctrl+S" },
+        { id: "saveAs",       label: "Save As...",            shortcut: "" },
+        { id: "saveAll",      label: "Save All",              shortcut: ":wa" },
         { id: "sep2",         sep: true },
         { id: "deleteFile",   label: "Delete Active File...", shortcut: "" },
         { id: "sep3",         sep: true },
-        { id: "nextBuffer",   label: "Next Buffer",       shortcut: "Space bn" },
-        { id: "prevBuffer",   label: "Previous Buffer",   shortcut: "Space bp" },
-        { id: "closeBuffer",  label: "Close Buffer",      shortcut: "Space bd" },
+        { id: "nextBuffer",   label: "Next Buffer",           shortcut: "Space bn" },
+        { id: "prevBuffer",   label: "Previous Buffer",       shortcut: "Space bp" },
+        { id: "closeBuffer",  label: "Close Buffer",          shortcut: "Space bd" },
         { id: "sep4",         sep: true },
-        { id: "refreshTree",  label: "Refresh Explorer",  shortcut: "" },
-        { id: "quit",         label: "Quit IDE",          shortcut: "" }
+        { id: "refreshTree",  label: "Refresh Explorer",      shortcut: "" },
+        { id: "quit",         label: "Quit IDE",              shortcut: "" }
     ]
 
     readonly property var toolsItems: [
-        { id: "toggleSidebar", label: root.sidebarVisible ? "Hide Sidebar" : "Show Sidebar", shortcut: "Ctrl+B" },
-        { id: "showOutline",   label: "Document Outline",     shortcut: "Ctrl+Shift+O" },
-        { id: "snippets",      label: "Command Snippets",     shortcut: "Ctrl+Shift+S" },
-        { id: "agents",        label: "AI Agents (Claude / AG)", shortcut: "Ctrl+Shift+A" },
-        { id: "sep1",          sep: true },
-        { id: "vsplit",        label: "Vertical Split",       shortcut: ":vsplit" },
-        { id: "split",         label: "Horizontal Split",     shortcut: ":split" },
-        { id: "diagnostics",   label: "Show Diagnostics",     shortcut: "Space d" },
-        { id: "sep2",          sep: true },
-        { id: "openTerminal",  label: "Open Kitty Terminal",  shortcut: "Ctrl+Shift+T" },
-        { id: "revealRyoFiles", label: "Open in RyoFiles",    shortcut: "" },
-        { id: "focusMode",     label: "Focus Mode",           shortcut: "Ctrl+Shift+Z" },
-        { id: "reloadTheme",   label: "Reload Ryoku Theme",   shortcut: "Space tr" },
-        { id: "settings",      label: "Settings",             shortcut: "Ctrl+," }
+        { id: "toggleSidebar",  label: root.sidebarVisible ? "Hide Sidebar" : "Show Sidebar", shortcut: "Ctrl+B" },
+        { id: "showOutline",    label: "Document Outline",       shortcut: "Ctrl+Shift+O" },
+        { id: "showGit",        label: "Git Panel",              shortcut: "" },
+        { id: "toggleProblems", label: "Problems Panel",         shortcut: "Ctrl+Shift+M" },
+        { id: "toggleTerminal", label: "Docked Terminal",        shortcut: "Ctrl+`" },
+        { id: "toggleDebug",    label: "Debug Panel (nvim-dap)", shortcut: "" },
+        { id: "toggleTests",    label: "Test Explorer",          shortcut: "" },
+        { id: "replaceInFiles", label: "Find & Replace...",      shortcut: "Ctrl+Shift+H" },
+        { id: "snippets",       label: "Command Snippets",       shortcut: "Ctrl+Shift+S" },
+        { id: "agents",         label: "AI Agents (Claude / AG)", shortcut: "Ctrl+Shift+A" },
+        { id: "sep1",           sep: true },
+        { id: "vsplit",         label: "Vertical Split",         shortcut: ":vsplit" },
+        { id: "split",          label: "Horizontal Split",       shortcut: ":split" },
+        { id: "sep2",           sep: true },
+        { id: "openTerminal",   label: "Open Kitty Terminal",    shortcut: "Ctrl+Shift+T" },
+        { id: "revealRyoFiles", label: "Open in RyoFiles",       shortcut: "" },
+        { id: "focusMode",      label: "Focus Mode",             shortcut: "Ctrl+Shift+Z" },
+        { id: "reloadTheme",    label: "Reload Ryoku Theme",     shortcut: "Space tr" },
+        { id: "settings",       label: "Settings",               shortcut: "Ctrl+," }
     ]
 
     Rectangle {

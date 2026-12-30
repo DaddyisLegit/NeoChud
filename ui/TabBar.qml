@@ -10,6 +10,7 @@ Rectangle {
     property bool sidebarVisible: true
     property bool settingsTabOpen: false
     property bool settingsTabActive: false
+    property int windowCount: 1
 
     signal activateBuffer(int id)
     signal closeBuffer(int id)
@@ -20,6 +21,10 @@ Rectangle {
     signal saveFile()
     signal openTerminal()
     signal openSettings()
+    signal splitVertical()
+    signal splitHorizontal()
+    signal splitClose()
+    signal splitEqual()
 
     implicitHeight: 36
     color: theme.page
@@ -237,21 +242,26 @@ Rectangle {
             }
         }
 
-        // Right-hand quick action buttons
+        // Right-hand split & quick action buttons
         Row {
             spacing: 2
 
             Repeater {
                 model: [
-                    { label: "Find", hint: "Ctrl+P", id: "find" },
-                    { label: "Save", hint: "Ctrl+S", id: "save" },
-                    { label: "Term", hint: "Kitty", id: "term" },
-                    { label: "Prefs", hint: "Ctrl+,", id: "prefs" }
+                    { label: "◫",    hint: "Split Right", id: "vsplit" },
+                    { label: "⬓",    hint: "Split Down",  id: "hsplit" },
+                    { label: "=",    hint: "Equalize",    id: "eq",   vis: root.windowCount > 1 },
+                    { label: "×S",   hint: "Close Split", id: "cs",   vis: root.windowCount > 1 },
+                    { label: "Find", hint: "Ctrl+P",      id: "find" },
+                    { label: "Save", hint: "Ctrl+S",      id: "save" },
+                    { label: "Term", hint: "Ctrl+`",      id: "term" },
+                    { label: "Prefs", hint: "Ctrl+,",     id: "prefs" }
                 ]
 
                 delegate: Rectangle {
                     required property var modelData
-                    width: btnText.implicitWidth + 14
+                    visible: modelData.vis === undefined ? true : Boolean(modelData.vis)
+                    width: btnText.implicitWidth + 12
                     height: 24
                     radius: root.theme.radiusControl
                     color: actMouse.containsMouse ? root.theme.hover : "transparent"
@@ -271,7 +281,11 @@ Rectangle {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (modelData.id === "find") root.openQuickOpen();
+                            if (modelData.id === "vsplit") root.splitVertical();
+                            else if (modelData.id === "hsplit") root.splitHorizontal();
+                            else if (modelData.id === "eq") root.splitEqual();
+                            else if (modelData.id === "cs") root.splitClose();
+                            else if (modelData.id === "find") root.openQuickOpen();
                             else if (modelData.id === "save") root.saveFile();
                             else if (modelData.id === "term") root.openTerminal();
                             else if (modelData.id === "prefs") root.openSettings();

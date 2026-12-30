@@ -43,7 +43,20 @@ FloatingWindow {
     property string statusToast: ""
     property var agentsInfo: ({})
     property var projectInfo: ({})
+    property var templateTools: ({ python: true, cpp: false, kotlin: false })
     property bool userDismissedWelcome: false
+
+    // Docked Bottom Drawer state (Problems / Terminal / Debug / Tests)
+    property bool drawerOpen: false
+    property string drawerTab: "problems"
+    property var diagnosticsList: []
+    property var diagCountsAll: ({ errors: 0, warnings: 0, info: 0, hints: 0 })
+    property bool termRunning: false
+    property var dapState: ({ installed: false, active: false, status: "Idle", installHint: "", breakpoints: [], frames: [], variables: [] })
+    property var testsData: ({ runner: "", tests: [], summary: { pass: 0, fail: 0, skip: 0, total: 0 }, output: "" })
+    property bool testsRunning: false
+    property var gitData: ({ isRepo: false, branch: "", ahead: 0, behind: 0, staged: [], unstaged: [], untracked: [], error: "" })
+    property int windowCount: 1
 
     property var snippets: [
         {
@@ -88,7 +101,7 @@ FloatingWindow {
         fontFamily: "monospace",
         letterSpacingAdjust: 0,
         lineHeightScale: 1.22,
-        relativeNumbers: true,
+        relativeNumbers: false,
         wrapLines: false,
         cursorline: true,
         tabWidth: 4,
@@ -99,6 +112,9 @@ FloatingWindow {
         autocompleteMinChars: 1,
         confirmDelete: true,
         autoSaveOnBlur: true,
+        sessionRestore: true,
+        formatOnSave: false,
+        beginnerHints: true,
         syncRyokuTheme: true,
         emitDesktopStatus: true,
         defaultPreviewUrl: "http://localhost:3000",
@@ -139,11 +155,39 @@ FloatingWindow {
     function saveCfg(nextCfg) {
         cfg = Object.assign({}, defaultCfg, cfg, nextCfg);
         settingsFile.setText(JSON.stringify(cfg, null, 2));
-        sendBridge({ type: "cmd", command: cfg.relativeNumbers ? "set relativenumber" : "set norelativenumber" });
+        sendBridge({ type: "cmd", command: cfg.relativeNumbers ? "set number relativenumber" : "set nonumber norelativenumber" });
         sendBridge({ type: "cmd", command: cfg.wrapLines ? "set wrap" : "set nowrap" });
         sendBridge({ type: "cmd", command: cfg.cursorline !== false ? "set cursorline" : "set nocursorline" });
         sendBridge({ type: "cmd", command: "set shiftwidth=" + cfg.tabWidth + " tabstop=" + cfg.tabWidth + " softtabstop=" + cfg.tabWidth });
+        sendBridge({ type: "set_option", key: "formatOnSave", value: Boolean(cfg.formatOnSave) });
+        sendBridge({ type: "set_option", key: "sessionRestore", value: cfg.sessionRestore !== false });
         editor.forceResize();
+    }
+
+    function openDrawerTab(tabId) {
+        if (drawerOpen && drawerTab === tabId) {
+            drawerOpen = false;
+            editor.forceActiveFocus();
+            return;
+        }
+        drawerOpen = true;
+        drawerTab = tabId;
+        if (tabId === "problems") sendBridge({ type: "get_diagnostics" });
+        else if (tabId === "terminal") {
+            if (!termRunning) sendBridge({ type: "terminal_start" });
+            bottomDrawer.focusTerminalInput();
+        } else if (tabId === "debug") sendBridge({ type: "dap_status" });
+        else if (tabId === "tests") sendBridge({ type: "discover_tests" });
+    }
+
+    function jumpToFileLineCol(path, line, col) {
+        if (!path) return;
+        win.settingsTabActive = false;
+        win.sendBridge({ type: "open", path: path });
+        var l = Math.max(1, parseInt(line, 10) || 1);
+        var c = Math.max(1, parseInt(col, 10) || 1);
+        win.sendBridge({ type: "cmd", command: "silent! call cursor(" + l + ", " + c + ") | normal! zz" });
+        editor.forceActiveFocus();
     }
 
     function openSettingsTab() {
@@ -232,13 +276,18 @@ FloatingWindow {
         searchOverlay.visible = false;
         commandPalette.visible = false;
         quickOpen.visible = false;
+        diffOverlay.visible = false;
+        lspOverlay.visible = false;
+        templatesOverlay.visible = false;
         topBar.closeMenus();
         if (targetOverlay === "keybinds") keybindsOverlay.open();
         else if (targetOverlay === "snippets") snippetsOverlay.open();
         else if (targetOverlay === "agents") agentsOverlay.open();
         else if (targetOverlay === "devTools") devToolsOverlay.open();
-        else if (targetOverlay === "searchFiles") searchOverlay.open();
+        else if (targetOverlay === "searchFiles") searchOverlay.open(false);
+        else if (targetOverlay === "replaceInFiles") searchOverlay.open(true);
         else if (targetOverlay === "commandPalette") commandPalette.open();
+        else if (targetOverlay === "newTemplate") templatesOverlay.open();
         else if (targetOverlay === "settings") win.openSettingsTab();
         else if (targetOverlay === "quickOpen") quickOpen.open();
     }
@@ -259,8 +308,11 @@ FloatingWindow {
         } else if (actionId === "quickOpen") {
             win.openOverlay("quickOpen");
         } else if (actionId === "save") {
-            win.sendBridge({ type: "cmd", command: "write" });
+            win.sendBridge({ type: "save_file" });
             editor.forceActiveFocus();
+        } else if (actionId === "newTemplate") {
+            win.sendBridge({ type: "template_tools" });
+            win.openOverlay("newTemplate");
         } else if (actionId === "saveAs") {
             promptOverlay.openInput(
                 "saveAs",
@@ -305,6 +357,38 @@ FloatingWindow {
             win.sidebarVisible = true;
             sidebar.activeTab = "outline";
             editor.forceActiveFocus();
+        } else if (actionId === "showGit") {
+            win.sidebarVisible = true;
+            sidebar.activeTab = "git";
+            win.sendBridge({ type: "git_status" });
+        } else if (actionId === "toggleProblems") {
+            win.openDrawerTab("problems");
+        } else if (actionId === "toggleTerminal") {
+            win.openDrawerTab("terminal");
+        } else if (actionId === "toggleDebug") {
+            win.openDrawerTab("debug");
+        } else if (actionId === "toggleTests") {
+            win.openDrawerTab("tests");
+        } else if (actionId === "replaceInFiles") {
+            win.openOverlay("replaceInFiles");
+        } else if (actionId === "lspDefinition") {
+            win.sendBridge({ type: "lsp_definition" });
+            editor.forceActiveFocus();
+        } else if (actionId === "lspReferences") {
+            win.sendBridge({ type: "lsp_references" });
+        } else if (actionId === "lspHover") {
+            win.sendBridge({ type: "lsp_hover" });
+        } else if (actionId === "lspRename") {
+            promptOverlay.openInput("lspRename", "Rename Symbol", "New symbol name", "", "Rename", {});
+        } else if (actionId === "toggleBreakpoint") {
+            win.sendBridge({ type: "dap_action", action: "toggle_breakpoint" });
+            editor.forceActiveFocus();
+        } else if (actionId === "splitEqual") {
+            win.sendBridge({ type: "split_equal" });
+            editor.forceActiveFocus();
+        } else if (actionId === "splitClose") {
+            win.sendBridge({ type: "split_close" });
+            editor.forceActiveFocus();
         } else if (actionId === "snippets") {
             win.openOverlay("snippets");
         } else if (actionId === "agents") {
@@ -342,10 +426,10 @@ FloatingWindow {
         } else if (actionId === "keybinds") {
             win.openOverlay("keybinds");
         } else if (actionId === "vsplit") {
-            win.sendBridge({ type: "cmd", command: "vsplit" });
+            win.sendBridge({ type: "split_v" });
             editor.forceActiveFocus();
         } else if (actionId === "split") {
-            win.sendBridge({ type: "cmd", command: "split" });
+            win.sendBridge({ type: "split_h" });
             editor.forceActiveFocus();
         } else if (actionId === "diagnostics") {
             win.sendBridge({ type: "cmd", command: "lua vim.diagnostic.open_float()" });
@@ -385,6 +469,8 @@ FloatingWindow {
             connected = true;
             if (msg.cwdName) workspaceName = msg.cwdName;
             sidebar.resetRoot(msg.cwd || workspaceCwd);
+            win.sendBridge({ type: "set_option", key: "formatOnSave", value: Boolean(win.cfg.formatOnSave) });
+            win.sendBridge({ type: "set_option", key: "sessionRestore", value: win.cfg.sessionRestore !== false });
             editor.forceResize();
             editor.forceActiveFocus();
         } else if (t === "frame") {
@@ -395,6 +481,7 @@ FloatingWindow {
             var c = s.cursor || {};
             var d = s.diagnostics || {};
             var g = s.git || {};
+            win.windowCount = s.window_count || 1;
             ideState = {
                 mode: String(s.mode || "NORMAL").toUpperCase(),
                 fileName: f.name || "[No Name]",
@@ -412,6 +499,28 @@ FloatingWindow {
                 percent: c.percent || 0,
                 buffers: Array.isArray(s.buffers) ? s.buffers : []
             };
+        } else if (t === "diagnostics") {
+            diagnosticsList = msg.items || [];
+            diagCountsAll = msg.counts || ({ errors: 0, warnings: 0, info: 0, hints: 0 });
+        } else if (t === "lsp_locations") {
+            lspOverlay.showLocations(msg.title || "Locations", msg.items || []);
+        } else if (t === "lsp_hover" && msg.data) {
+            lspOverlay.showHover(msg.data.symbol || "", msg.data.text || "");
+        } else if (t === "git_status") {
+            gitData = msg.data || gitData;
+        } else if (t === "git_diff" && msg.data) {
+            diffOverlay.showDiff(msg.data.path || "", Boolean(msg.data.staged), msg.data.diff || "");
+        } else if (t === "terminal_output") {
+            bottomDrawer.appendTerminalText(msg.text || "");
+        } else if (t === "terminal_status") {
+            termRunning = Boolean(msg.running);
+        } else if (t === "dap_status") {
+            dapState = msg.data || dapState;
+        } else if (t === "tests_data") {
+            testsData = msg.data || testsData;
+            testsRunning = false;
+        } else if (t === "template_tools") {
+            templateTools = msg.tools || templateTools;
         } else if (t === "dir") {
             sidebar.setDirEntries(msg.path, msg.entries || []);
         } else if (t === "files") {
@@ -424,10 +533,14 @@ FloatingWindow {
             projectInfo = msg.info || ({});
         } else if (t === "search_results") {
             searchOverlay.results = msg.items || [];
+            searchOverlay.errorMessage = msg.error || "";
+        } else if (t === "replace_result") {
+            searchOverlay.close();
         } else if (t === "completions") {
             editor.applyCompletions(msg.data);
         } else if (t === "refresh_tree") {
             sidebar.resetRoot(workspaceCwd);
+            win.sendBridge({ type: "git_status" });
         } else if (t === "toast") {
             showToast(msg.message || "");
         } else if (t === "error") {
@@ -673,6 +786,20 @@ FloatingWindow {
                 onCopyPath: path => win.sendBridge({ type: "copy_path", path: path })
                 onRevealInRyoFiles: path => win.sendBridge({ type: "reveal_in_ryofiles", path: path })
                 onRefreshTree: sidebar.resetRoot(win.workspaceCwd)
+                gitData: win.gitData
+                onGitRefresh: win.sendBridge({ type: "git_status" })
+                onGitStage: p => win.sendBridge({ type: "git_stage", path: p })
+                onGitUnstage: p => win.sendBridge({ type: "git_unstage", path: p })
+                onGitDiff: (p, staged) => win.sendBridge({ type: "git_diff", path: p, staged: staged })
+                onGitCommit: msg => win.sendBridge({ type: "git_commit", message: msg })
+                onGitPush: promptOverlay.openConfirm(
+                    "gitPush",
+                    "Push to Remote",
+                    "Push branch '" + (win.gitData.branch || "HEAD") + "' to the configured remote?",
+                    "Push",
+                    false,
+                    {}
+                )
             }
 
             // Framed editor sheet (distinct layer from sidebar)
@@ -705,6 +832,7 @@ FloatingWindow {
                             sidebarVisible: win.sidebarVisible
                             settingsTabOpen: win.settingsTabOpen
                             settingsTabActive: win.settingsTabActive
+                            windowCount: win.windowCount
                             onActivateBuffer: id => {
                                 win.settingsTabActive = false;
                                 win.sendBridge({ type: "cmd", command: "buffer " + id });
@@ -716,16 +844,20 @@ FloatingWindow {
                             }
                             onActivateSettingsTab: win.openSettingsTab()
                             onCloseSettingsTab: win.closeSettingsTab()
+                            onSplitVertical: { win.sendBridge({ type: "split_v" }); editor.forceActiveFocus(); }
+                            onSplitHorizontal: { win.sendBridge({ type: "split_h" }); editor.forceActiveFocus(); }
+                            onSplitClose: { win.sendBridge({ type: "split_close" }); editor.forceActiveFocus(); }
+                            onSplitEqual: { win.sendBridge({ type: "split_equal" }); editor.forceActiveFocus(); }
                             onToggleSidebar: {
                                 win.sidebarVisible = !win.sidebarVisible;
                                 editor.forceActiveFocus();
                             }
                             onOpenQuickOpen: win.openOverlay("quickOpen")
                             onSaveFile: {
-                                win.sendBridge({ type: "cmd", command: "write" });
+                                win.sendBridge({ type: "save_file" });
                                 editor.forceActiveFocus();
                             }
-                            onOpenTerminal: win.launchTerminal("")
+                            onOpenTerminal: win.openDrawerTab("terminal")
                             onOpenSettings: win.openSettingsTab()
                         }
 
@@ -776,6 +908,18 @@ FloatingWindow {
                                     else if (name === "quickOpen") win.openOverlay("quickOpen");
                                     else if (name === "commandPalette") win.openOverlay("commandPalette");
                                     else if (name === "searchFiles") win.openOverlay("searchFiles");
+                                    else if (name === "replaceInFiles") win.openOverlay("replaceInFiles");
+                                    else if (name === "toggleProblems") win.openDrawerTab("problems");
+                                    else if (name === "toggleTerminal") win.openDrawerTab("terminal");
+                                    else if (name === "saveFile") win.sendBridge({ type: "save_file" });
+                                    else if (name === "lspDefinition") win.sendBridge({ type: "lsp_definition" });
+                                    else if (name === "lspReferences") win.sendBridge({ type: "lsp_references" });
+                                    else if (name === "lspHover") win.sendBridge({ type: "lsp_hover" });
+                                    else if (name === "lspRename") promptOverlay.openInput("lspRename", "Rename Symbol", "New symbol name", "", "Rename", {});
+                                    else if (name === "formatFile") win.sendBridge({ type: "format_file", path: win.ideState.filePath });
+                                    else if (name === "vsplit") win.sendBridge({ type: "split_v" });
+                                    else if (name === "split") win.sendBridge({ type: "split_h" });
+                                    else if (name === "toggleBreakpoint") win.sendBridge({ type: "dap_action", action: "toggle_breakpoint" });
                                     else if (name === "gotoLine") promptOverlay.openInput("gotoLine", "Go to Line", "Line number", String(win.ideState.line || 1), "Jump", {});
                                     else if (name === "navBack") win.sendBridge({ type: "nav_back" });
                                     else if (name === "navForward") win.sendBridge({ type: "nav_forward" });
@@ -844,6 +988,55 @@ FloatingWindow {
                                 onCloseTab: win.closeSettingsTab()
                             }
                         }
+
+                        // Docked Bottom Drawer (Problems / Terminal / Debug / Tests)
+                        BottomDrawer {
+                            id: bottomDrawer
+                            visible: !win.focusMode && win.drawerOpen
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 220
+                            theme: theme
+                            activeTab: win.drawerTab
+                            diagnostics: win.diagnosticsList
+                            diagCounts: win.diagCountsAll
+                            termRunning: win.termRunning
+                            termCwd: win.workspaceCwd
+                            dapState: win.dapState
+                            testsData: win.testsData
+                            testsRunning: win.testsRunning
+                            onCloseRequested: {
+                                win.drawerOpen = false;
+                                editor.forceActiveFocus();
+                            }
+                            onJumpToLocation: (path, line, col) => win.jumpToFileLineCol(path, line, col)
+                            onRefreshProblems: win.sendBridge({ type: "get_diagnostics" })
+                            onExplainProblem: item => {
+                                var prompt = "Explain this error/warning in plain beginner-friendly language and suggest how to fix it:\n"
+                                    + (item.severity || "issue").toUpperCase() + " in " + (item.rel || item.name)
+                                    + " line " + item.line + ": " + item.message;
+                                keybindsOverlay.visible = false;
+                                snippetsOverlay.visible = false;
+                                devToolsOverlay.visible = false;
+                                searchOverlay.visible = false;
+                                commandPalette.visible = false;
+                                quickOpen.visible = false;
+                                diffOverlay.visible = false;
+                                lspOverlay.visible = false;
+                                templatesOverlay.visible = false;
+                                topBar.closeMenus();
+                                agentsOverlay.openWithPrompt(prompt);
+                            }
+                            onTerminalStart: win.sendBridge({ type: "terminal_start" })
+                            onTerminalSend: data => win.sendBridge({ type: "terminal_input", data: data })
+                            onTerminalStop: win.sendBridge({ type: "terminal_stop" })
+                            onDapAction: act => win.sendBridge({ type: "dap_action", action: act })
+                            onDapRefresh: win.sendBridge({ type: "dap_status" })
+                            onDiscoverTests: win.sendBridge({ type: "discover_tests" })
+                            onRunAllTests: {
+                                win.testsRunning = true;
+                                win.sendBridge({ type: "run_tests" });
+                            }
+                        }
                     }
                 }
             }
@@ -869,9 +1062,14 @@ FloatingWindow {
             totalLines: win.ideState.totalLines
             percent: win.ideState.percent
             statusMessage: win.statusToast
-            onDiagnosticsClicked: {
-                win.sendBridge({ type: "cmd", command: "lua vim.diagnostic.open_float()" });
-                editor.forceActiveFocus();
+            showBeginnerHints: win.cfg.beginnerHints !== false
+            drawerOpen: win.drawerOpen
+            onDiagnosticsClicked: win.openDrawerTab("problems")
+            onTerminalClicked: win.openDrawerTab("terminal")
+            onGitClicked: {
+                win.sidebarVisible = true;
+                sidebar.activeTab = "git";
+                win.sendBridge({ type: "git_status" });
             }
         }
     }
@@ -960,6 +1158,12 @@ FloatingWindow {
                 if (!isNaN(ln) && ln >= 1) {
                     win.sendBridge({ type: "goto_line", line: ln });
                 }
+            } else if (tag === "lspRename") {
+                win.sendBridge({ type: "lsp_rename", newName: value });
+            } else if (tag === "gitPush") {
+                win.sendBridge({ type: "git_push" });
+            } else if (tag === "confirmReplace" && payload) {
+                win.sendBridge(Object.assign({ type: "replace_in_files" }, payload));
             }
             editor.forceActiveFocus();
         }
@@ -971,10 +1175,48 @@ FloatingWindow {
         anchors.fill: parent
         visible: false
         theme: theme
-        onQuerySubmitted: q => win.sendBridge({ type: "search_in_files", query: q })
-        onMatchSelected: (path, line) => {
-            win.sendBridge({ type: "open", path: path });
-            win.sendBridge({ type: "goto_line", line: line });
+        onQuerySubmitted: opts => win.sendBridge(Object.assign({ type: "search_in_files" }, opts))
+        onRequestReplace: opts => {
+            var count = (opts.selectedIds || []).length;
+            promptOverlay.openConfirm(
+                "confirmReplace",
+                "Replace Across Files",
+                "Replace '" + opts.query + "' with '" + opts.replace + "' in " + count + " selected line(s)?",
+                "Replace",
+                true,
+                opts
+            );
+        }
+        onMatchSelected: (path, line) => win.jumpToFileLineCol(path, line, 1)
+        onDismissed: editor.forceActiveFocus()
+    }
+
+    DiffOverlay {
+        id: diffOverlay
+        anchors.fill: parent
+        visible: false
+        theme: theme
+        onOpenSource: p => win.jumpToFileLineCol(p.indexOf("/") === 0 ? p : (win.workspaceCwd + "/" + p), 1, 1)
+        onDismissed: editor.forceActiveFocus()
+    }
+
+    LspOverlay {
+        id: lspOverlay
+        anchors.fill: parent
+        visible: false
+        theme: theme
+        onLocationSelected: (path, line, col) => win.jumpToFileLineCol(path, line, col)
+        onDismissed: editor.forceActiveFocus()
+    }
+
+    TemplatesOverlay {
+        id: templatesOverlay
+        anchors.fill: parent
+        visible: false
+        theme: theme
+        tools: win.templateTools
+        onCreateProject: (tpl, nm) => {
+            win.sendBridge({ type: "create_template", template: tpl, name: nm });
             editor.forceActiveFocus();
         }
         onDismissed: editor.forceActiveFocus()

@@ -34,6 +34,17 @@
 - **Dedicated Settings Tab (`Ctrl+,`):** Full-page VS Code-style `⚙ Settings` tab inside the tab strip with live search, category sidebar (*Commonly Used*, *Editor*, *Appearance*, *Autocomplete*, *Files & Explorer*, *Ryoku Integration*, *Terminal & Dev*, *All Settings*), classic `monospace` default + font presets, letter-spacing & line-height tuning, auto-save persistence, and Reset Defaults.
 - **Classic Monospace Rendering:** Exact fractional glyph advance (`monospace` default, matching terminal Neovim) with native ASCII run drawing for tight, crisp typing and per-cell positioning for non-ASCII / Nerd Font symbols.
 - **Document Outline & Diagnostics:** Regex-based symbol outline (Lua, Python, QML, JS/TS, Go, Rust, Bash, Markdown), open buffer list, and live status bar error/warning counters.
+- **Problems Panel (`Ctrl+Shift+M`):** Clickable error/warning counts in the status bar open a docked Problems tab across all buffers with severity filters (`All` / `Errors` / `Warnings`), click-to-jump navigation, and an explicit user-triggered **Explain** button that opens the AI Agents hub pre-filled with plain-language help.
+- **LSP Navigation (`F12`, `Shift+F12`, `K`, `F2`):** Go to Definition, Find References, Hover Docs, and Rename Symbol via shortcuts and the editor right-click menu, with clean toast fallbacks when no LSP server is attached.
+- **Git Panel:** Integrated sidebar **Git** tab showing branch, ahead/behind counts, staged/unstaged/untracked lists, color-coded unified diff modal (`ui/DiffOverlay.qml`), stage/unstage (including unborn branches before the first commit), commit, and confirmation-gated non-force push.
+- **Session Restore:** Automatically persists open tabs, active file, and cursor positions per workspace in `$XDG_STATE_HOME/neochud/sessions.json` (toggleable in Settings).
+- **Docked Terminal Panel (``Ctrl+` ``):** Built-in stdlib-PTY shell inside the bottom drawer with ANSI stripping, `Ctrl+C`, Clear/Restart, and clickable `file:line(:col)` error paths that jump directly in Neovim.
+- **Split Editor:** Vertical (`◫`), horizontal (`⬓`), equalize (`=`), and close (`×S`) split controls in the tab bar, right-click menu, and Command Palette, keeping native Neovim split rendering intact.
+- **Find & Replace Across Files (`Ctrl+Shift+H`):** Upgraded search overlay with case-sensitive (`Aa`), whole-word (`ab`), regex (`.*/`), live before/after line previews, per-match checkboxes, and a confirmation modal before modifying files.
+- **Format on Save Toggle:** Dedicated `formatOnSave` toggle in Settings (default `false`) executed cleanly via the `save_file` RPC handler.
+- **Debugger (`nvim-dap`, `F9`):** Optional wrapper (`lua/ryoku_ide/dap.lua`) exposing breakpoint toggling, stepping controls, breakpoints list, and local variables in the docked Debug tab. Fails gracefully with an install hint if `mfussenegger/nvim-dap` is absent.
+- **Test Explorer:** Discovers and runs `unittest`, `pytest`, or `go test -json` suites with per-test pass/fail/skip indicators and click-to-jump navigation.
+- **Beginner Help & Project Templates:** Toggleable Vim-mode hint bar in the status bar, on-demand plain-language error explanations via AI Agents, and starter project templates (**Python**, **C++**, **Kotlin**) with toolchain readiness checks.
 
 ## C. Architecture and Codebase Overview
 
@@ -41,7 +52,8 @@
 .
 ├── backend/
 │   ├── launch.sh              # Unified launcher (full IDE, --headless, --attach-only)
-│   ├── nvim_bridge.py         # Async Python Msgpack-RPC bridge (grid, autocomplete, file ops, RyoFiles, status emitter)
+│   ├── nvim_bridge.py         # Async Python Msgpack-RPC bridge (grid, PTY terminal, session, LSP/DAP/Git RPCs)
+│   ├── ide_services.py        # Modular stdlib helpers (Git ops, sessions, search/replace, tests, templates)
 │   └── start.sh               # Backwards-compatible wrapper for launch.sh --headless
 ├── bin/
 │   └── ryoku-nvim             # Smart `nvim` shim with terminal fallback & wrapper-terminal detach
@@ -53,7 +65,8 @@
 │   ├── init.lua               # Dual-mode entrypoint (Neovim plugin + standalone config)
 │   ├── theme.lua              # Live Ryoku system theme sync (dark/light aware)
 │   ├── complete.lua           # Autocomplete provider (LSP, keywords, buffers, paths)
-│   ├── lsp.lua                # Native Neovim LSP auto-enable helper
+│   ├── lsp.lua                # Native Neovim LSP auto-enable & navigation helpers
+│   ├── dap.lua                # Optional nvim-dap wrapper (breakpoints, stepping, variables)
 │   ├── statusline.lua         # Dynamic statusline & mode/git/diagnostic helpers
 │   ├── commands.lua           # :NeoChud* commands & backward-compatible :Ryoku* aliases
 │   ├── keymaps.lua            # Ergonomic Neovim keymaps
@@ -77,9 +90,14 @@
 │   ├── Settings.qml           # Ctrl+, dedicated VS Code-style Settings tab
 │   ├── WelcomeView.qml        # Empty-buffer NeoChud start view
 │   ├── Breadcrumbs.qml        # Xcode-style jump bar (Back/Forward, path, Format)
-│   ├── SearchOverlay.qml      # Ctrl+Shift+F workspace Find in Files
+│   ├── SearchOverlay.qml      # Ctrl+Shift+F / Ctrl+Shift+H Find & Replace with live preview
 │   ├── CommandPalette.qml     # Ctrl+Shift+P searchable command palette
 │   ├── DevToolsOverlay.qml    # Run, Frontend & Vercel previewers, tests, formatter
+│   ├── BottomDrawer.qml       # Docked Problems, PTY Terminal, Debug (nvim-dap), and Tests drawer
+│   ├── GitPanel.qml           # Sidebar Git tab (diff, stage, unstage, commit, push)
+│   ├── DiffOverlay.qml        # Color-coded unified Git diff modal
+│   ├── LspOverlay.qml         # LSP Hover docs & References/Definitions picker
+│   ├── TemplatesOverlay.qml   # Python, C++, and Kotlin starter project wizard
 │   └── icons/ide.svg          # Application icon
 ├── tests/
 │   └── test_ide.py            # Automated unit, E2E RPC, security, plugin & installer tests
@@ -105,7 +123,9 @@
 - `ryofiles` (native Ryoku file manager integration)
 - `kitty` (integrated terminal & Claude Code launcher)
 - `wl-copy` (`wl-clipboard`, for Copy Path)
-- `git` (for branch & Explorer status badges)
+- `git` (for branch, Explorer status badges, and Git panel)
+- `pytest`, `go`, `g++`, `kotlinc`/`gradle` (optional test runners & project template toolchains)
+- `mfussenegger/nvim-dap` (optional Neovim plugin for the Debug drawer)
 - Any LSP server binaries (e.g. `lua-language-server`, `pyright`, `ruff`, `gopls`, `rust-analyzer`, `clangd`, `qmlls`)
 
 ### 2. GitHub Installation (Recommended)
@@ -186,6 +206,12 @@ NEOCHUD_DISABLE=1 nvim         # Bypass NeoChud shim once
 | `Ctrl+P` | Quick Open fuzzy file finder |
 | `Ctrl+Shift+P` | Command Palette |
 | `Ctrl+Shift+F` | Find in Files (workspace text search) |
+| `Ctrl+Shift+H` | Find and Replace across files (with preview & confirmation) |
+| `Ctrl+Shift+M` | Toggle Problems panel |
+| ``Ctrl+` `` | Toggle docked Terminal panel |
+| `F12` / `Shift+F12` | LSP Go to Definition / Find References |
+| `K` / `F2` | LSP Hover Docs / Rename Symbol |
+| `F9` | Toggle Debugger Breakpoint (`nvim-dap`) |
 | `Ctrl+G` | Go to Line |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward (Neovim jump list) |
 | `Ctrl+Shift+R` | Run Active File |
@@ -210,6 +236,7 @@ NEOCHUD_DISABLE=1 nvim         # Bypass NeoChud shim once
 - `:NeoChudReveal [path]` — Reveal current folder in RyoFiles
 - `:NeoChudReloadTheme` (alias `:RyokuReloadTheme`) — Reload Ryoku system theme
 - `:NeoChudStatus` (alias `:RyokuModeStatus`) — Show mode, file, and cursor
+- `:NeoChudDiagnostics` — Print JSON diagnostics across all buffers
 - `:NeoChudState` (alias `:RyokuState`) — Print JSON state snapshot
 - `:NeoChudOpen <file>` (alias `:RyokuOpen`) — Open file
 - `:checkhealth ryoku_ide` — Verify environment and dependencies

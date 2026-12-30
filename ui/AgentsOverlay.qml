@@ -24,6 +24,14 @@ Rectangle {
         return (agents && agents[id]) ? agents[id] : { available: false, path: "", mode: "missing", label: id };
     }
 
+    function openWithPrompt(text) {
+        visible = true;
+        refreshAgents();
+        promptInput.text = text || "";
+        customPrompt = text || "";
+        promptInput.forceActiveFocus();
+    }
+
     function open() {
         visible = true;
         refreshAgents();

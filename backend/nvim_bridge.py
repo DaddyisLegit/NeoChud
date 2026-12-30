@@ -10,31 +10,27 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import json
 import os
+import pty
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import termios
 import time
 from pathlib import Path
 from typing import Any
 
 import msgpack
 
-IGNORED_DIRS = {
-    ".git",
-    "__pycache__",
-    "node_modules",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".venv",
-    "venv",
-    "target",
-    ".cache",
-}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ide_services  # noqa: E402
+
+IGNORED_DIRS = ide_services.IGNORED_DIRS
+safe_resolve_in_root = ide_services.safe_resolve_in_root
 
 OUTLINE_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("lua", re.compile(r"^\s*(?:local\s+)?function\s+([\w.:]+)"), "fn"),
@@ -112,6 +108,169 @@ return {
   buffers = bufs,
 }
 """
+
+
+# Diagnostics fallback Lua used when attaching to a user's native config without NeoChud Lua loaded.
+DIAGNOSTICS_LUA = """
+if _G.NeoChudDiagnostics then return _G.NeoChudDiagnostics() end
+local cwd = vim.fn.getcwd()
+local prefix = cwd .. '/'
+local items = {}
+local counts = { errors = 0, warnings = 0, info = 0, hints = 0 }
+local sev_names = { [1] = 'error', [2] = 'warning', [3] = 'info', [4] = 'hint' }
+for _, d in ipairs(vim.diagnostic.get(nil)) do
+  local sn = d.severity or 3
+  if sn == 1 then counts.errors = counts.errors + 1
+  elseif sn == 2 then counts.warnings = counts.warnings + 1
+  elseif sn == 3 then counts.info = counts.info + 1
+  else counts.hints = counts.hints + 1 end
+  local b = d.bufnr
+  local path = (b and vim.api.nvim_buf_is_valid(b)) and vim.api.nvim_buf_get_name(b) or ''
+  local rel = (path ~= '' and path:sub(1, #prefix) == prefix) and path:sub(#prefix + 1) or path
+  local name = path ~= '' and vim.fn.fnamemodify(path, ':t') or '[No Name]'
+  table.insert(items, {
+    bufnr = b or 0, path = path, rel = rel ~= '' and rel or name, name = name,
+    line = (d.lnum or 0) + 1, col = (d.col or 0) + 1,
+    severity = sev_names[sn] or 'info', severityRank = sn,
+    source = d.source or '', message = tostring(d.message or ''):gsub('\\r?\\n', ' '),
+    code = d.code ~= nil and tostring(d.code) or '',
+  })
+end
+table.sort(items, function(a, b)
+  if a.severityRank ~= b.severityRank then return a.severityRank < b.severityRank end
+  if a.rel ~= b.rel then return a.rel < b.rel end
+  if a.line ~= b.line then return a.line < b.line end
+  return a.col < b.col
+end)
+return { items = items, counts = counts }
+"""
+
+class TerminalSession:
+    """Lightweight non-blocking PTY shell for the docked NeoChud terminal panel (stdlib only)."""
+
+    def __init__(self, cwd: Path, loop: asyncio.AbstractEventLoop) -> None:
+        self.cwd = cwd
+        self.loop = loop
+        self.master_fd: int | None = None
+        self.proc: subprocess.Popen[bytes] | None = None
+        self._reader_attached = False
+
+    def is_running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None and self.master_fd is not None
+
+    def start(self, initial_cmd: str = "") -> bool:
+        if self.is_running():
+            if initial_cmd:
+                self.write(initial_cmd + "\n")
+            return True
+        self.stop()
+        shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
+        master = slave = -1
+        try:
+            master, slave = pty.openpty()
+            flags = fcntl.fcntl(master, fcntl.F_GETFL)
+            fcntl.fcntl(master, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+            env = os.environ.copy()
+            env.setdefault("TERM", "xterm-256color")
+            env["COLORTERM"] = "truecolor"
+            self.proc = subprocess.Popen(
+                [shell],
+                cwd=str(self.cwd),
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                env=env,
+                start_new_session=True,
+                close_fds=True,
+            )
+            os.close(slave)
+            slave = -1
+            self.master_fd = master
+            self.loop.add_reader(master, self._on_readable)
+            self._reader_attached = True
+            emit({"type": "terminal_status", "running": True, "cwd": str(self.cwd)})
+            if initial_cmd:
+                self.write(initial_cmd + "\n")
+            return True
+        except OSError as exc:
+            for fd in (slave, master):
+                if fd >= 0:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            emit({"type": "terminal_output", "text": f"[terminal error: {exc}]\n"})
+            emit({"type": "terminal_status", "running": False, "cwd": str(self.cwd)})
+            return False
+
+    def _on_readable(self) -> None:
+        if self.master_fd is None:
+            return
+        try:
+            data = os.read(self.master_fd, 8192)
+        except BlockingIOError:
+            return
+        except OSError:
+            self.stop()
+            return
+        if not data:
+            self.stop()
+            return
+        text = ide_services.strip_ansi(data.decode("utf-8", errors="replace"))
+        if text:
+            emit({"type": "terminal_output", "text": text})
+
+    def write(self, data: str) -> None:
+        if self.master_fd is None or not self.is_running():
+            if not self.start():
+                return
+        try:
+            assert self.master_fd is not None
+            os.write(self.master_fd, data.encode("utf-8", errors="replace"))
+        except OSError:
+            self.stop()
+
+    def resize(self, cols: int, rows: int) -> None:
+        if self.master_fd is None:
+            return
+        try:
+            import struct
+            winsz = struct.pack("HHHH", max(4, int(rows)), max(10, int(cols)), 0, 0)
+            fcntl.ioctl(self.master_fd, termios.TIOCSWINSZ, winsz)
+        except OSError:
+            pass
+
+    def stop(self) -> None:
+        if self.master_fd is not None:
+            if self._reader_attached:
+                try:
+                    self.loop.remove_reader(self.master_fd)
+                except Exception:
+                    pass
+                self._reader_attached = False
+            try:
+                os.close(self.master_fd)
+            except OSError:
+                pass
+            self.master_fd = None
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                try:
+                    os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+                except OSError:
+                    try:
+                        self.proc.terminate()
+                    except OSError:
+                        pass
+                try:
+                    self.proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    try:
+                        self.proc.kill()
+                    except OSError:
+                        pass
+            self.proc = None
+            emit({"type": "terminal_status", "running": False, "cwd": str(self.cwd)})
 
 
 def rgb_int_to_hex(val: int | None, fallback: str) -> str:
@@ -432,11 +591,18 @@ def git_status_map(cwd: Path) -> tuple[str, dict[str, str]]:
     statuses: dict[str, str] = {}
     try:
         b = subprocess.run(
-            ["git", "-C", str(cwd), "rev-parse", "--abbrev-ref", "HEAD"],
+            ["git", "-C", str(cwd), "branch", "--show-current"],
             capture_output=True, text=True, timeout=1.5, check=False,
         )
-        if b.returncode == 0:
+        if b.returncode == 0 and b.stdout.strip():
             branch = b.stdout.strip()
+        else:
+            b2 = subprocess.run(
+                ["git", "-C", str(cwd), "rev-parse", "--short", "HEAD"],
+                capture_output=True, text=True, timeout=1.5, check=False,
+            )
+            if b2.returncode == 0:
+                branch = b2.stdout.strip()
         s = subprocess.run(
             ["git", "-C", str(cwd), "status", "--porcelain", "-uall"],
             capture_output=True, text=True, timeout=2.0, check=False,
@@ -684,6 +850,13 @@ class RyokuNvimBridge:
         self._git_branch = ""
         self._git_statuses: dict[str, str] = {}
         self._last_file_path = ""
+        self._last_diag_sig = ""
+        self._last_buffers: list[dict[str, Any]] = []
+        self._session_cursors: dict[str, list[int]] = {}
+        self.format_on_save = False
+        self.session_restore_enabled = True
+        self.terminal: TerminalSession | None = None
+        self._session_save_ts = 0.0
 
     def _spawn_nvim(self) -> None:
         try:
@@ -783,23 +956,22 @@ class RyokuNvimBridge:
                 write_ryoku_status(state, online=True)
                 emit({"type": "state", "state": state})
 
-                # Emit to Ryoku desktop status cache (~/.cache/ryoku/ide_status.json)
-                try:
-                    ryoku_cache_dir = Path.home() / ".cache" / "ryoku"
-                    ryoku_cache_dir.mkdir(parents=True, exist_ok=True)
-                    status_file = ryoku_cache_dir / "ide_status.json"
-                    status_payload = {
-                        "file": file_path,
-                        "filetype": file_ft,
-                        "modified": file_obj.get("modified", False),
-                        "branch": branch,
-                        "cwd": str(self.cwd),
-                        "socket": str(self.socket_path)
-                    }
-                    with open(status_file, "w", encoding="utf-8") as sf:
-                        json.dump(status_payload, sf)
-                except OSError:
-                    pass
+                # Track open buffers & cursor positions for session restore
+                if isinstance(state.get("buffers"), list):
+                    self._last_buffers = state["buffers"]
+                cur = state.get("cursor") or {}
+                if file_path and isinstance(cur, dict):
+                    self._session_cursors[file_path] = [int(cur.get("line", 1)), int(cur.get("col", 1))]
+                if self.session_restore_enabled and (time.monotonic() - self._session_save_ts) > 2.0:
+                    ide_services.save_session(self.cwd, self._last_buffers, file_path, self._session_cursors)
+                    self._session_save_ts = time.monotonic()
+
+                # Push updated diagnostics list automatically when counts change
+                d_counts = state.get("diagnostics") or {}
+                d_sig = f"{d_counts.get('errors', 0)}:{d_counts.get('warnings', 0)}:{d_counts.get('info', 0)}:{d_counts.get('hints', 0)}:{file_path}"
+                if d_sig != self._last_diag_sig:
+                    self._last_diag_sig = d_sig
+                    await self._push_diagnostics()
 
                 if file_path != self._last_file_path:
                     self._last_file_path = file_path
@@ -908,73 +1080,82 @@ class RyokuNvimBridge:
             results.sort(key=lambda r: (-r["score"], len(r["rel"]), r["rel"]))
         return {"type": "files", "query": query, "items": results[:80]}
 
-    def _search_in_files(self, query: str) -> dict[str, Any]:
-        q = query.strip()
-        if not q:
-            return {"type": "search_results", "query": query, "items": []}
-        items: list[dict[str, Any]] = []
-        # Prefer ripgrep when available for speed on large repos
-        if shutil.which("rg"):
+    def _search_in_files(
+        self,
+        query: str,
+        replace_text: str | None = None,
+        case_sensitive: bool = False,
+        whole_word: bool = False,
+        is_regex: bool = False,
+    ) -> dict[str, Any]:
+        return ide_services.search_in_files(
+            self.cwd,
+            query,
+            replace_text=replace_text,
+            case_sensitive=case_sensitive,
+            whole_word=whole_word,
+            is_regex=is_regex,
+        )
+
+    async def _push_diagnostics(self) -> None:
+        try:
+            res = await self.request("nvim_exec_lua", [DIAGNOSTICS_LUA, []])
+            if isinstance(res, dict):
+                emit({
+                    "type": "diagnostics",
+                    "items": res.get("items") or [],
+                    "counts": res.get("counts") or {"errors": 0, "warnings": 0, "info": 0, "hints": 0},
+                })
+        except Exception:
+            pass
+
+    async def _save_active_buffer(self) -> None:
+        """Save current buffer and optionally run formatter when format_on_save is enabled."""
+        try:
+            await self.request("nvim_command", ["write"])
+            cur_path = await self.request("nvim_call_function", ["expand", ["%:p"]])
+            if self.format_on_save and isinstance(cur_path, str) and cur_path and os.path.isfile(cur_path):
+                ok, msg = format_file_on_disk(cur_path)
+                if ok:
+                    await self.request("nvim_command", ["silent! checktime"])
+                    await self.request("nvim_command", ["silent! edit!"])
+                    emit({"type": "toast", "level": "info", "message": f"Saved & {msg.lower()}"})
+                else:
+                    emit({"type": "toast", "level": "warn", "message": f"Saved ({msg})"})
+            await self.push_state(force_git=True)
+            emit({"type": "git_status", "data": ide_services.git_panel_status(self.cwd)})
+        except Exception as exc:
+            emit({"type": "toast", "level": "error", "message": str(exc)})
+
+    async def _restore_session(self) -> None:
+        if not self.session_restore_enabled or self.initial_file or self.extra_nvim_args:
+            return
+        sess = ide_services.load_session(self.cwd)
+        if not sess.get("found"):
+            return
+        open_files = sess.get("openFiles") or []
+        active_file = sess.get("activeFile") or ""
+        cursors = sess.get("cursors") or {}
+        restored = 0
+        for fp in open_files:
             try:
-                res = subprocess.run(
-                    ["rg", "--json", "--line-number", "--smart-case", "--max-count", "8", "-g", "!.git", "--", q, str(self.cwd)],
-                    capture_output=True, text=True, timeout=4.0, check=False,
-                )
-                for raw in res.stdout.splitlines():
-                    if len(items) >= 120:
-                        break
-                    try:
-                        obj = json.loads(raw)
-                    except json.JSONDecodeError:
-                        continue
-                    if obj.get("type") != "match":
-                        continue
-                    d = obj.get("data", {})
-                    p_str = d.get("path", {}).get("text", "")
-                    if not p_str:
-                        continue
-                    try:
-                        rel = str(Path(p_str).relative_to(self.cwd))
-                    except ValueError:
-                        rel = p_str
-                    text_line = d.get("lines", {}).get("text", "").rstrip("\r\n")
-                    items.append({
-                        "path": p_str,
-                        "rel": rel,
-                        "name": Path(p_str).name,
-                        "line": int(d.get("line_number", 1)),
-                        "text": text_line[:180],
-                    })
-                return {"type": "search_results", "query": query, "items": items}
-            except (OSError, subprocess.SubprocessError):
+                await self._open_in_nvim(Path(fp))
+                cur = cursors.get(fp)
+                if cur:
+                    await self.request("nvim_command", [f"silent! call cursor({int(cur[0])}, {int(cur[1])})"])
+                restored += 1
+            except Exception:
+                continue
+        if active_file:
+            try:
+                await self._open_in_nvim(Path(active_file))
+                cur = cursors.get(active_file)
+                if cur:
+                    await self.request("nvim_command", [f"silent! call cursor({int(cur[0])}, {int(cur[1])})"])
+            except Exception:
                 pass
-        # Fast Python fallback
-        ql = q.lower()
-        for root, dirs, files in os.walk(self.cwd):
-            dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
-            for fname in sorted(files):
-                if len(items) >= 120:
-                    break
-                full = Path(root) / fname
-                try:
-                    if full.stat().st_size > 1_000_000:
-                        continue
-                    with open(full, "r", encoding="utf-8", errors="ignore") as f:
-                        for ln, line in enumerate(f, start=1):
-                            if ql in line.lower():
-                                rel = str(full.relative_to(self.cwd))
-                                items.append({
-                                    "path": str(full),
-                                    "rel": rel,
-                                    "name": fname,
-                                    "line": ln,
-                                    "text": line.rstrip("\r\n")[:180],
-                                })
-                                if len(items) >= 120:
-                                    break
-                except OSError:
-                    continue
-        return {"type": "search_results", "query": query, "items": items}
+        if restored > 0:
+            emit({"type": "toast", "level": "info", "message": f"Restored {restored} tab(s) from last session"})
 
     async def _open_in_nvim(self, target: Path) -> None:
         escaped = await self.request("nvim_call_function", ["fnameescape", [str(target)]])
@@ -1069,7 +1250,185 @@ end
         elif ctype == "search_files":
             emit(self._search_files(str(cmd.get("query", ""))))
         elif ctype == "search_in_files":
-            emit(self._search_in_files(str(cmd.get("query", ""))))
+            repl = cmd.get("replace")
+            emit(
+                self._search_in_files(
+                    str(cmd.get("query", "")),
+                    replace_text=str(repl) if repl is not None else None,
+                    case_sensitive=bool(cmd.get("caseSensitive", False)),
+                    whole_word=bool(cmd.get("wholeWord", False)),
+                    is_regex=bool(cmd.get("isRegex", False)),
+                )
+            )
+        elif ctype == "replace_in_files":
+            sel = cmd.get("selectedIds")
+            res = ide_services.replace_in_files(
+                self.cwd,
+                str(cmd.get("query", "")),
+                str(cmd.get("replace", "")),
+                selected_ids=list(sel) if isinstance(sel, list) else None,
+                case_sensitive=bool(cmd.get("caseSensitive", False)),
+                whole_word=bool(cmd.get("wholeWord", False)),
+                is_regex=bool(cmd.get("isRegex", False)),
+            )
+            emit({"type": "replace_result", "result": res})
+            if res.get("ok"):
+                try:
+                    await self.request("nvim_command", ["silent! checktime"])
+                except Exception:
+                    pass
+                emit({"type": "toast", "level": "info", "message": f"Replaced {res['replacements']} match(es) in {res['filesChanged']} file(s)"})
+                await self.push_state(force_git=True)
+                emit({"type": "git_status", "data": ide_services.git_panel_status(self.cwd)})
+            else:
+                emit({"type": "toast", "level": "error", "message": res.get("error", "Replace failed")})
+        elif ctype == "save_file":
+            await self._save_active_buffer()
+        elif ctype == "set_option":
+            key = str(cmd.get("key", ""))
+            val = cmd.get("value")
+            if key == "formatOnSave":
+                self.format_on_save = bool(val)
+            elif key == "sessionRestore":
+                self.session_restore_enabled = bool(val)
+        elif ctype == "get_diagnostics":
+            await self._push_diagnostics()
+        elif ctype == "lsp_definition":
+            lua = "return _G.NeoChudLspDefinition and _G.NeoChudLspDefinition() or { ok = false, message = 'No LSP attached' }"
+            try:
+                res = await self.request("nvim_exec_lua", [lua, []])
+                if isinstance(res, dict):
+                    if res.get("ok") and not res.get("jumped"):
+                        emit({"type": "lsp_locations", "title": res.get("title", "Definitions"), "items": res.get("items") or []})
+                    elif not res.get("ok"):
+                        emit({"type": "toast", "level": "warn", "message": res.get("message", "No definition found")})
+                await self.push_state()
+            except Exception as exc:
+                emit({"type": "toast", "level": "warn", "message": str(exc)})
+        elif ctype == "lsp_references":
+            lua = "return _G.NeoChudLspReferences and _G.NeoChudLspReferences() or { ok = false, message = 'No LSP attached' }"
+            try:
+                res = await self.request("nvim_exec_lua", [lua, []])
+                if isinstance(res, dict):
+                    if res.get("ok"):
+                        emit({"type": "lsp_locations", "title": res.get("title", "References"), "items": res.get("items") or []})
+                    else:
+                        emit({"type": "toast", "level": "warn", "message": res.get("message", "No references found")})
+            except Exception as exc:
+                emit({"type": "toast", "level": "warn", "message": str(exc)})
+        elif ctype == "lsp_hover":
+            lua = "return _G.NeoChudLspHover and _G.NeoChudLspHover() or { ok = false, message = 'No LSP attached' }"
+            try:
+                res = await self.request("nvim_exec_lua", [lua, []])
+                if isinstance(res, dict):
+                    if res.get("ok"):
+                        emit({"type": "lsp_hover", "data": res})
+                    else:
+                        emit({"type": "toast", "level": "warn", "message": res.get("message", "No hover info")})
+            except Exception as exc:
+                emit({"type": "toast", "level": "warn", "message": str(exc)})
+        elif ctype == "lsp_rename":
+            new_name = str(cmd.get("newName", "")).strip()
+            lua = "local n = ...; return _G.NeoChudLspRename and _G.NeoChudLspRename(n) or { ok = false, message = 'No LSP attached' }"
+            try:
+                res = await self.request("nvim_exec_lua", [lua, [new_name]])
+                if isinstance(res, dict):
+                    emit({"type": "toast", "level": "info" if res.get("ok") else "warn", "message": res.get("message", "")})
+                await self.push_state()
+            except Exception as exc:
+                emit({"type": "toast", "level": "error", "message": str(exc)})
+        elif ctype == "git_status":
+            emit({"type": "git_status", "data": ide_services.git_panel_status(self.cwd)})
+        elif ctype == "git_diff":
+            emit({"type": "git_diff", "data": ide_services.git_diff(self.cwd, str(cmd.get("path", "")), bool(cmd.get("staged", False)))})
+        elif ctype == "git_stage":
+            ok, msg = ide_services.git_stage(self.cwd, str(cmd.get("path", "")))
+            emit({"type": "toast", "level": "info" if ok else "error", "message": msg})
+            emit({"type": "git_status", "data": ide_services.git_panel_status(self.cwd)})
+            await self.push_state(force_git=True)
+            emit({"type": "refresh_tree"})
+        elif ctype == "git_unstage":
+            ok, msg = ide_services.git_unstage(self.cwd, str(cmd.get("path", "")))
+            emit({"type": "toast", "level": "info" if ok else "error", "message": msg})
+            emit({"type": "git_status", "data": ide_services.git_panel_status(self.cwd)})
+            await self.push_state(force_git=True)
+            emit({"type": "refresh_tree"})
+        elif ctype == "git_commit":
+            ok, msg = ide_services.git_commit(self.cwd, str(cmd.get("message", "")))
+            emit({"type": "git_commit_result", "ok": ok, "message": msg})
+            emit({"type": "toast", "level": "info" if ok else "error", "message": msg})
+            emit({"type": "git_status", "data": ide_services.git_panel_status(self.cwd)})
+            await self.push_state(force_git=True)
+            emit({"type": "refresh_tree"})
+        elif ctype == "git_push":
+            # Only triggered after explicit user confirmation in the UI
+            ok, msg = ide_services.git_push(self.cwd)
+            emit({"type": "toast", "level": "info" if ok else "error", "message": msg})
+            emit({"type": "git_status", "data": ide_services.git_panel_status(self.cwd)})
+        elif ctype == "terminal_start":
+            if self.terminal:
+                self.terminal.start(str(cmd.get("command", "")))
+        elif ctype == "terminal_input":
+            if self.terminal:
+                self.terminal.write(str(cmd.get("data", "")))
+        elif ctype == "terminal_resize":
+            if self.terminal:
+                self.terminal.resize(int(cmd.get("cols", 80)), int(cmd.get("rows", 16)))
+        elif ctype == "terminal_stop":
+            if self.terminal:
+                self.terminal.stop()
+        elif ctype == "dap_status":
+            lua = "return _G.NeoChudDapStatus and _G.NeoChudDapStatus() or { installed = false, active = false, status = 'nvim-dap not installed', installHint = 'Add mfussenegger/nvim-dap to your Neovim config.', breakpoints = {}, frames = {}, variables = {} }"
+            try:
+                res = await self.request("nvim_exec_lua", [lua, []])
+                if isinstance(res, dict):
+                    emit({"type": "dap_status", "data": res})
+            except Exception as exc:
+                emit({"type": "toast", "level": "warn", "message": str(exc)})
+        elif ctype == "dap_action":
+            kind = str(cmd.get("action", ""))
+            lua = "local k = ...; return _G.NeoChudDapAction and _G.NeoChudDapAction(k) or { ok = false, message = 'nvim-dap not available' }"
+            try:
+                res = await self.request("nvim_exec_lua", [lua, [kind]])
+                if isinstance(res, dict):
+                    if res.get("state"):
+                        emit({"type": "dap_status", "data": res["state"]})
+                    if res.get("message"):
+                        emit({"type": "toast", "level": "info" if res.get("ok") else "warn", "message": res["message"]})
+            except Exception as exc:
+                emit({"type": "toast", "level": "warn", "message": str(exc)})
+        elif ctype == "discover_tests":
+            emit({"type": "tests_data", "data": ide_services.discover_tests(self.cwd)})
+        elif ctype == "run_tests":
+            res = await asyncio.get_running_loop().run_in_executor(None, ide_services.run_tests, self.cwd)
+            emit({"type": "tests_data", "data": res})
+        elif ctype == "template_tools":
+            emit({"type": "template_tools", "tools": ide_services.available_template_tools()})
+        elif ctype == "create_template":
+            ok, msg, entry = ide_services.create_project_template(
+                self.cwd, str(cmd.get("template", "")), str(cmd.get("name", ""))
+            )
+            emit({"type": "toast", "level": "info" if ok else "error", "message": msg})
+            if ok:
+                emit({"type": "refresh_tree"})
+                if entry and os.path.isfile(entry):
+                    await self._open_in_nvim(Path(entry))
+                await self.push_state(force_git=True)
+        elif ctype == "split_v":
+            await self.request("nvim_command", ["vsplit"])
+            await self.push_state()
+        elif ctype == "split_h":
+            await self.request("nvim_command", ["split"])
+            await self.push_state()
+        elif ctype == "split_close":
+            try:
+                await self.request("nvim_command", ["close"])
+            except Exception:
+                pass
+            await self.push_state()
+        elif ctype == "split_equal":
+            await self.request("nvim_command", ["wincmd ="])
+            await self.push_state()
         elif ctype == "detect_project":
             emit({"type": "project_info", "info": detect_project(self.cwd)})
         elif ctype == "open_url":
@@ -1314,6 +1673,7 @@ return true
             nvim_task = asyncio.create_task(self._read_nvim_loop())
             await self.request("nvim_ui_attach", [self.cols, self.rows, {"ext_linegrid": True, "rgb": True}])
 
+            self.terminal = TerminalSession(self.cwd, asyncio.get_running_loop())
             emit({
                 "type": "ready",
                 "app": "NeoChud",
@@ -1325,7 +1685,10 @@ return true
             })
             emit({"type": "agents", "agents": detect_agents()})
             emit({"type": "project_info", "info": detect_project(self.cwd)})
+            emit({"type": "template_tools", "tools": ide_services.available_template_tools()})
             emit(self._list_dir(str(self.cwd)))
+            emit({"type": "git_status", "data": ide_services.git_panel_status(self.cwd)})
+            await self._restore_session()
             await self.push_state(force_git=True)
 
             stdin_task = asyncio.create_task(self._read_stdin_loop())
@@ -1346,6 +1709,10 @@ return true
 
     async def shutdown(self) -> None:
         self.running = False
+        if self.session_restore_enabled and self._last_buffers:
+            ide_services.save_session(self.cwd, self._last_buffers, self._last_file_path, self._session_cursors)
+        if self.terminal:
+            self.terminal.stop()
         write_ryoku_status(None, online=False)
         try:
             if self.writer:

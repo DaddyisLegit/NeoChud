@@ -27,18 +27,26 @@ M.defaults = {
   -- Editor behavior (applied in standalone mode; skipped inside user LazyVim unless enabled)
   editor = {
     number = true,
-    relativenumber = true,
+    relativenumber = false,
     wrap = false,
     tab_width = 4,
     expandtab = true,
     cursorline = true,
     scrolloff = 4,
+    format_on_save = false,
   },
 
   -- UI toggles
   statusline = true,
   keymaps = true,
   focus_mode = false,
+  session_restore = true,
+  beginner_hints = true,
+
+  -- Optional debugger integration (uses nvim-dap if installed)
+  dap = {
+    enabled = true,
+  },
 
   -- VS Code-style autocomplete
   autocomplete = {

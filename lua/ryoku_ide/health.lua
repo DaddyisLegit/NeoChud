@@ -62,6 +62,14 @@ function M.check()
     health.info("No optional LSP servers detected in PATH (keyword, buffer, and path autocomplete still work)")
   end
 
+  -- Optional DAP plugin
+  local has_dap = pcall(require, "dap")
+  if has_dap then
+    health.ok("nvim-dap detected (debugger panel enabled)")
+  else
+    health.info("nvim-dap not installed (optional — add mfussenegger/nvim-dap to enable debugging)")
+  end
+
   -- Shim status
   local shim = vim.fn.expand("~/.local/bin/nvim")
   if vim.fn.resolve(shim) == vim.fn.resolve(root .. "/bin/ryoku-nvim") then

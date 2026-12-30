@@ -81,15 +81,17 @@ Rectangle {
               { label: "4", value: 4 },
               { label: "8", value: 8 }
           ] },
-        { key: "relativeNumbers",     cat: ["common", "editor"],       ns: "Editor",       title: "Relative Line Numbers",   desc: "Display line numbers relative to the current cursor line for faster vim motions.", type: "bool", def: true },
+        { key: "relativeNumbers",     cat: ["common", "editor"],       ns: "Editor",       title: "Relative Line Numbers",   desc: "Display line numbers relative to the current cursor line for faster vim motions.", type: "bool", def: false },
         { key: "wrapLines",           cat: ["common", "editor"],       ns: "Editor",       title: "Word Wrap",               desc: "Controls how long lines wrap inside the editor viewport.", type: "bool", def: false },
         { key: "cursorline",          cat: ["editor"],                 ns: "Editor",       title: "Highlight Active Line",   desc: "Highlight the background of the line where the cursor is located.", type: "bool", def: true },
         { key: "useUserConfig",       cat: ["common", "editor"],       ns: "Editor",       title: "Use Native ~/.config/nvim", desc: "Load your personal Neovim / LazyVim configuration on next launch instead of the bundled NeoChud config.", type: "bool", def: false },
+        { key: "formatOnSave",        cat: ["common", "editor"],       ns: "Editor",       title: "Format on Save",          desc: "Automatically format the active file on save using an installed formatter (ruff, stylua, gofmt, rustfmt, prettier, clang-format).", type: "bool", def: false },
 
         // Appearance
         { key: "showBreadcrumbs",     cat: ["common", "appearance"],   ns: "Workbench",    title: "Breadcrumbs",             desc: "Show the Xcode-style jump bar with Back/Forward arrows and path segments above the editor.", type: "bool", def: true },
         { key: "showWelcome",         cat: ["appearance"],             ns: "Workbench",    title: "Startup Welcome View",    desc: "Display the NeoChud welcome view over an empty unmodified [No Name] buffer.", type: "bool", def: true },
         { key: "showStatusBar",       cat: ["appearance"],             ns: "Workbench",    title: "Status Bar",              desc: "Show the bottom status bar with live mode, git branch, diagnostics, and cursor info.", type: "bool", def: true },
+        { key: "beginnerHints",       cat: ["common", "appearance"],   ns: "Help",         title: "Beginner Vim Mode Hints", desc: "Show short key hints for the active Vim mode (Normal, Insert, Visual, Command) in the status bar.", type: "bool", def: true },
 
         // Autocomplete
         { key: "autocompleteEnabled", cat: ["common", "autocomplete"], ns: "Autocomplete", title: "Suggest Popup",           desc: "Show the VS Code-style floating completion popup automatically while typing in Insert mode.", type: "bool", def: true },
@@ -98,6 +100,7 @@ Rectangle {
         // Files & Explorer
         { key: "confirmDelete",       cat: ["files"],                  ns: "Files",        title: "Confirm Delete",          desc: "Ask for confirmation before permanently deleting a file or folder from the Explorer.", type: "bool", def: true },
         { key: "autoSaveOnBlur",      cat: ["files"],                  ns: "Files",        title: "Auto Reveal Active File", desc: "Keep the Explorer tree focused on the active workspace root when refreshing.", type: "bool", def: true },
+        { key: "sessionRestore",      cat: ["common", "files"],        ns: "Files",        title: "Restore Session",         desc: "Remember open tabs and cursor positions per project and restore them when reopening NeoChud.", type: "bool", def: true },
 
         // Ryoku Integration
         { key: "syncRyokuTheme",      cat: ["common", "ryoku"],        ns: "Ryoku",        title: "Sync System Theme",       desc: "Automatically mirror Ryoku's live theme (shell.json themePalette, preview, and colors.json).", type: "bool", def: true },

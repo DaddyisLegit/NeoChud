@@ -1,8 +1,8 @@
 {
   "id": "neochud",
   "name": "NeoChud",
-  "version": "1.3.1",
-  "description": "Xcode-inspired Neovim IDE skin for Ryoku Linux — live system theme sync, RyoFiles, VS Code navigation & autocomplete, Focus Mode, Dev Tools (Run, Frontend & Vercel previewers), snippets, and Antigravity/Claude Code launchers.",
+  "version": "1.4.0",
+  "description": "Xcode-inspired Neovim IDE skin for Ryoku Linux — live system theme sync, RyoFiles, Problems/Git/Terminal/Debug/Tests panels, LSP navigation, session restore, splits, Find & Replace, autocomplete, Focus Mode, templates, and Antigravity/Claude Code launchers.",
   "author": "Dhanvin",
   "license": "MIT",
   "icon": "ui/icons/ide.svg",

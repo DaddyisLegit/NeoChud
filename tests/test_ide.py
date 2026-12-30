@@ -30,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 
+import ide_services  # noqa: E402
 import nvim_bridge  # noqa: E402
 
 
@@ -117,6 +118,156 @@ class TestBridgeHelpers(unittest.TestCase):
             self.assertIn(key, agents)
             for field in ("available", "path", "mode", "label"):
                 self.assertIn(field, agents[key])
+
+    def test_strip_ansi_and_templates(self) -> None:
+        self.assertEqual(ide_services.strip_ansi("\x1b[31mERR\x1b[0m\r\nok"), "ERR\nok")
+        tools = ide_services.available_template_tools()
+        for k in ("python", "cpp", "kotlin"):
+            self.assertIn(k, tools)
+        with tempfile.TemporaryDirectory() as td_str:
+            td = Path(td_str)
+            for tpl, rel_entry in (
+                ("python", "py_app/src/main.py"),
+                ("cpp", "cpp_app/src/main.cpp"),
+                ("kotlin", "kt_app/src/Main.kt"),
+            ):
+                ok, msg, entry = ide_services.create_project_template(td, tpl, rel_entry.split("/")[0])
+                self.assertTrue(ok, msg)
+                self.assertEqual(Path(entry), td / rel_entry)
+                self.assertTrue(Path(entry).is_file())
+            # Duplicate & traversal rejections
+            self.assertFalse(ide_services.create_project_template(td, "python", "py_app")[0])
+            self.assertFalse(ide_services.create_project_template(td, "python", "../escape")[0])
+            self.assertFalse(ide_services.create_project_template(td, "python", "")[0])
+            self.assertFalse(ide_services.create_project_template(td, "unknown", "demo")[0])
+
+    def test_git_panel_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as td_str:
+            repo = Path(td_str)
+            # Non-repo returns isRepo=False cleanly
+            self.assertFalse(ide_services.git_panel_status(repo)["isRepo"])
+
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "NeoChud Test"], cwd=repo, check=True)
+
+            f = repo / "hello.txt"
+            f.write_text("line1\n")
+            st = ide_services.git_panel_status(repo)
+            self.assertTrue(st["isRepo"])
+            self.assertEqual(st["branch"], "main")
+            self.assertEqual([x["rel"] for x in st["untracked"]], ["hello.txt"])
+
+            # Untracked diff preview
+            udiff = ide_services.git_diff(repo, "hello.txt", staged=False)
+            self.assertTrue(udiff["ok"])
+            self.assertIn("+line1", udiff["diff"])
+
+            # Stage & unstage on unborn branch (before first commit)
+            self.assertTrue(ide_services.git_stage(repo, "hello.txt")[0])
+            self.assertEqual([x["rel"] for x in ide_services.git_panel_status(repo)["staged"]], ["hello.txt"])
+            self.assertTrue(ide_services.git_unstage(repo, "hello.txt")[0])
+            self.assertEqual(ide_services.git_panel_status(repo)["staged"], [])
+
+            # Stage, empty commit reject, real commit, modify, diff, unstage with HEAD
+            self.assertTrue(ide_services.git_stage(repo, "")[0])
+            self.assertFalse(ide_services.git_commit(repo, "   ")[0])
+            self.assertTrue(ide_services.git_commit(repo, "init commit")[0])
+            f.write_text("line1\nline2\n")
+            mdiff = ide_services.git_diff(repo, "hello.txt", staged=False)
+            self.assertIn("+line2", mdiff["diff"])
+            self.assertTrue(ide_services.git_stage(repo, "hello.txt")[0])
+            self.assertTrue(ide_services.git_unstage(repo, "hello.txt")[0])
+            self.assertEqual([x["rel"] for x in ide_services.git_panel_status(repo)["unstaged"]], ["hello.txt"])
+
+    def test_search_and_replace_with_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as td_str:
+            td = Path(td_str)
+            a = td / "a.txt"
+            b = td / "b.txt"
+            a.write_text("foo bar\nFOO baz\nfoobar\n")
+            b.write_text("foo only\n")
+
+            # Invalid regex handled gracefully
+            bad = ide_services.search_in_files(td, "[unclosed", is_regex=True)
+            self.assertIn("Invalid regex", bad["error"])
+
+            # Case-sensitive + whole-word preview
+            res = ide_services.search_in_files(td, "foo", replace_text="qux", case_sensitive=True, whole_word=True)
+            self.assertEqual([it["id"] for it in res["items"]], ["a.txt:1", "b.txt:1"])
+            self.assertEqual(res["items"][0]["preview"], "qux bar")
+
+            # Selective replace touches only chosen line IDs
+            rep = ide_services.replace_in_files(
+                td, "foo", "qux", selected_ids=["a.txt:1"], case_sensitive=True, whole_word=True
+            )
+            self.assertTrue(rep["ok"])
+            self.assertEqual((rep["filesChanged"], rep["replacements"]), (1, 1))
+            self.assertEqual(a.read_text(), "qux bar\nFOO baz\nfoobar\n")
+            self.assertEqual(b.read_text(), "foo only\n")
+
+            # Empty replacement deletes matched token
+            rep2 = ide_services.replace_in_files(td, " only", "", selected_ids=["b.txt:1"])
+            self.assertTrue(rep2["ok"])
+            self.assertEqual(b.read_text(), "foo\n")
+
+    def test_session_save_load_filters_deleted(self) -> None:
+        with tempfile.TemporaryDirectory() as td_str:
+            td = Path(td_str)
+            ws = td / "ws"
+            ws.mkdir()
+            f1 = ws / "one.py"
+            f2 = ws / "gone.py"
+            f1.write_text("x = 1\n")
+            f2.write_text("y = 2\n")
+            old_xdg = os.environ.get("XDG_STATE_HOME")
+            os.environ["XDG_STATE_HOME"] = str(td / "state")
+            try:
+                ok = ide_services.save_session(
+                    ws,
+                    [{"path": str(f1)}, {"path": str(f2)}],
+                    str(f2),
+                    {str(f1): [1, 3], str(f2): [1, 1]},
+                )
+                self.assertTrue(ok)
+                f2.unlink()
+                loaded = ide_services.load_session(ws)
+                self.assertTrue(loaded["found"])
+                self.assertEqual(loaded["openFiles"], [str(f1)])
+                self.assertEqual(loaded["activeFile"], str(f1))
+                self.assertEqual(loaded["cursors"], {str(f1): [1, 3]})
+            finally:
+                if old_xdg is None:
+                    os.environ.pop("XDG_STATE_HOME", None)
+                else:
+                    os.environ["XDG_STATE_HOME"] = old_xdg
+
+    def test_test_explorer_discover_and_run_unittest(self) -> None:
+        with tempfile.TemporaryDirectory() as td_str:
+            ws = Path(td_str)
+            (ws / "test_sample.py").write_text(
+                "import unittest\n\n"
+                "class TestSample(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        self.assertEqual(2 + 2, 4)\n"
+                "    def test_bad(self):\n"
+                "        self.assertEqual(1, 2)\n"
+                "    @unittest.skip('later')\n"
+                "    def test_skip(self):\n"
+                "        pass\n"
+            )
+            disc = ide_services.discover_tests(ws)
+            self.assertIn(disc["runner"], ("unittest", "pytest"))
+            self.assertEqual(len(disc["tests"]), 3)
+
+            res = ide_services.run_tests(ws)
+            statuses = {t["name"]: t["status"] for t in res["tests"]}
+            self.assertEqual(statuses["TestSample.test_ok"], "pass", res)
+            self.assertEqual(statuses["TestSample.test_bad"], "fail", res)
+            self.assertEqual(statuses["TestSample.test_skip"], "skip", res)
+            self.assertEqual(res["summary"]["pass"], 1)
+            self.assertEqual(res["summary"]["fail"], 1)
+            self.assertEqual(res["summary"]["skip"], 1)
 
 
 class TestBridgeEndToEnd(unittest.TestCase):
@@ -440,6 +591,131 @@ class TestThemePluginAndInstaller(unittest.TestCase):
             self.assertFalse((home / ".config/nvim/lua/plugins/neochud.lua").exists())
             for name in ("neochud.desktop", "ryoku-nvim.desktop", "org.neovim.nvim.desktop"):
                 self.assertFalse((home / ".local/share/applications" / name).exists())
+
+    def test_new_features_bridge_e2e(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="neochud-f11-") as td_str:
+            td = Path(td_str)
+            ws = td / "ws"
+            ws.mkdir()
+            sock = td / "ide.sock"
+            f1 = ws / "first.lua"
+            f2 = ws / "second.lua"
+            f1.write_text("local a = 1\nlocal b = 2\nlocal c = 3\n")
+            f2.write_text("local x = 10\n")
+
+            helper = TestBridgeEndToEnd()
+            proc = helper._spawn(td, ws, sock)
+            seen: list[dict] = []
+            try:
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "ready")
+
+                # 1. Open two files & inject diagnostics across both buffers -> Problems panel
+                helper._send(proc, {"type": "open", "path": str(f1)})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "state" and m["state"]["file"]["name"] == "first.lua", False)
+                helper._send(proc, {"type": "open", "path": str(f2)})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "state" and m["state"]["file"]["name"] == "second.lua", False)
+                diag_cmd = (
+                    "lua local ns = vim.api.nvim_create_namespace('neochud_test'); "
+                    "for _, b in ipairs(vim.api.nvim_list_bufs()) do "
+                    "local n = vim.api.nvim_buf_get_name(b); "
+                    "if n:match('first%.lua$') then vim.diagnostic.set(ns, b, {{ lnum=1, col=2, severity=vim.diagnostic.severity.WARN, message='warn one' }}) end; "
+                    "if n:match('second%.lua$') then vim.diagnostic.set(ns, b, {{ lnum=0, col=0, severity=vim.diagnostic.severity.ERROR, message='err two' }}) end; "
+                    "end"
+                )
+                helper._send(proc, {"type": "cmd", "command": diag_cmd})
+                helper._send(proc, {"type": "get_diagnostics"})
+                dm = helper._wait_for(proc, seen, lambda m: m.get("type") == "diagnostics" and m["counts"]["errors"] == 1 and m["counts"]["warnings"] == 1, False)
+                # Errors must sort ahead of warnings
+                self.assertEqual(dm["items"][0]["severity"], "error")
+                self.assertEqual(dm["items"][0]["name"], "second.lua")
+                self.assertEqual(dm["items"][1]["severity"], "warning")
+                self.assertEqual(dm["items"][1]["name"], "first.lua")
+
+                # 2. LSP navigation graceful fallbacks without server
+                for rpc in ("lsp_definition", "lsp_references", "lsp_hover"):
+                    helper._send(proc, {"type": rpc})
+                    t = helper._wait_for(proc, seen, lambda m: m.get("type") == "toast" and "No LSP" in m["message"], False)
+                    self.assertIn("No LSP", t["message"])
+                helper._send(proc, {"type": "lsp_rename", "newName": "renamed"})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "toast" and "No LSP" in m["message"], False)
+
+                # 5. Docked PTY terminal start -> command -> output -> stop
+                helper._send(proc, {"type": "terminal_start", "command": "echo NEOCHUD_PTY_OK"})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "terminal_output" and "NEOCHUD_PTY_OK" in m["text"], False)
+                helper._send(proc, {"type": "terminal_stop"})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "terminal_status" and m["running"] is False, False)
+
+                # 6. Split editor controls (vsplit, split, equalize, close)
+                helper._send(proc, {"type": "split_v"})
+                s2 = helper._wait_for(proc, seen, lambda m: m.get("type") == "state" and m["state"].get("window_count", 1) >= 2, False)
+                self.assertEqual(s2["state"]["window_count"], 2)
+                helper._send(proc, {"type": "split_h"})
+                s3 = helper._wait_for(proc, seen, lambda m: m.get("type") == "state" and m["state"].get("window_count", 1) >= 3, False)
+                self.assertEqual(s3["state"]["window_count"], 3)
+                helper._send(proc, {"type": "split_equal"})
+                helper._send(proc, {"type": "split_close"})
+                s2b = helper._wait_for(proc, seen, lambda m: m.get("type") == "state" and m["state"].get("window_count") == 2, False)
+                self.assertEqual(s2b["state"]["window_count"], 2)
+                helper._send(proc, {"type": "split_close"})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "state" and m["state"].get("window_count") == 1, False)
+
+                # 8. Format-on-save option + save_file RPC
+                helper._send(proc, {"type": "set_option", "key": "formatOnSave", "value": False})
+                helper._send(proc, {"type": "save_file"})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "git_status", False)
+
+                # 9. DAP optional wrapper graceful fallback
+                helper._send(proc, {"type": "dap_status"})
+                dap = helper._wait_for(proc, seen, lambda m: m.get("type") == "dap_status", False)
+                self.assertFalse(dap["data"]["installed"])
+                helper._send(proc, {"type": "dap_action", "action": "toggle_breakpoint"})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "toast" and "nvim-dap" in m["message"], False)
+
+                # 11. Template tools & creation via bridge
+                helper._send(proc, {"type": "template_tools"})
+                tt = helper._wait_for(proc, seen, lambda m: m.get("type") == "template_tools", False)
+                self.assertIn("python", tt["tools"])
+                helper._send(proc, {"type": "create_template", "template": "python", "name": "starter_demo"})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "state" and m["state"]["file"]["name"] == "main.py", False)
+                self.assertTrue((ws / "starter_demo" / "src" / "main.py").is_file())
+
+                # Move cursor in starter_demo/src/main.py and quit to test session persistence
+                helper._send(proc, {"type": "goto_line", "line": 4})
+                helper._wait_for(proc, seen, lambda m: m.get("type") == "state" and m["state"]["cursor"]["line"] == 4, False)
+                helper._send(proc, {"type": "quit"})
+                self.assertEqual(proc.wait(timeout=4.0), 0)
+            finally:
+                _close_proc(proc)
+
+            # 4. Restart bridge in same workspace and verify session restore
+            proc2 = helper._spawn(td, ws, td / "ide2.sock")
+            seen2: list[dict] = []
+            try:
+                helper._wait_for(proc2, seen2, lambda m: m.get("type") == "ready")
+                helper._wait_for(proc2, seen2, lambda m: m.get("type") == "toast" and "Restored" in m["message"], False)
+                st = helper._wait_for(proc2, seen2, lambda m: m.get("type") == "state" and m["state"]["file"]["name"] == "main.py", False)
+                self.assertEqual(st["state"]["cursor"]["line"], 4)
+                helper._send(proc2, {"type": "quit"})
+                self.assertEqual(proc2.wait(timeout=4.0), 0)
+            finally:
+                _close_proc(proc2)
+
+    def test_new_features_bridge_commands_lua(self) -> None:
+        with tempfile.TemporaryDirectory() as td_str:
+            td = Path(td_str)
+            env = os.environ.copy()
+            env["XDG_STATE_HOME"] = str(td / "state")
+            env["XDG_DATA_HOME"] = str(td / "data")
+            r = subprocess.run(
+                [
+                    "nvim", "--headless", "-u", str(ROOT / "lua/ryoku_ide/init.lua"),
+                    "-c", "lua assert(_G.NeoChudDiagnostics ~= nil); assert(_G.NeoChudLspDefinition ~= nil); assert(_G.NeoChudLspReferences ~= nil); assert(_G.NeoChudLspHover ~= nil); assert(_G.NeoChudLspRename ~= nil); assert(_G.NeoChudDapStatus ~= nil); assert(_G.NeoChudDapAction ~= nil); assert(vim.api.nvim_get_commands({})['NeoChudDiagnostics'] ~= nil); local d = _G.NeoChudDapStatus(); assert(type(d) == 'table' and d.installed == false); print('LUA_F11_OK')",
+                    "-c", "qa!",
+                ],
+                capture_output=True, text=True, env=env, timeout=5.0,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("LUA_F11_OK", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":
